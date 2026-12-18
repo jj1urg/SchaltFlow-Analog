@@ -1,0 +1,731 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  Crosshair,
+  Eye,
+  Gauge,
+  Info,
+  LineChart,
+  Plus,
+  Table2,
+  X,
+} from 'lucide-react';
+import { formatEngineeringValue, SimAnalysisMode, SimDiagnostic } from '../core/solver';
+import { AnalogSimulationController } from '../store/useAnalogSimulation';
+
+interface SimulationDockProps {
+  sim: AnalogSimulationController;
+  height: number;
+  onStartResize: (e: React.MouseEvent) => void;
+}
+
+const STOP_TIME_PRESETS: Array<{ label: string; value: number }> = [
+  { label: '0.5 ms', value: 0.0005 },
+  { label: '2 ms', value: 0.002 },
+  { label: '5 ms', value: 0.005 },
+  { label: '20 ms', value: 0.02 },
+  { label: '100 ms', value: 0.1 },
+];
+
+const AC_RANGE_PRESETS: Array<{ label: string; startHz: number; stopHz: number }> = [
+  { label: '1 Hz – 100 kHz', startHz: 1, stopHz: 100_000 },
+  { label: '10 Hz – 1 MHz', startHz: 10, stopHz: 1_000_000 },
+  { label: '100 Hz – 10 MHz', startHz: 100, stopHz: 10_000_000 },
+];
+
+const DiagnosticsStrip: React.FC<{ diagnostics: SimDiagnostic[] }> = ({ diagnostics }) => {
+  if (diagnostics.length === 0) return null;
+  return (
+    <div className="sim-diagnostics-strip">
+      {diagnostics.slice(0, 3).map((d, i) => (
+        <div key={i} className={`sim-diag-item ${d.severity}`}>
+          {d.severity === 'error' ? (
+            <AlertCircle size={13} />
+          ) : d.severity === 'warning' ? (
+            <AlertTriangle size={13} />
+          ) : (
+            <Info size={13} />
+          )}
+          <span>{d.message}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+  const { tranResult, probes } = sim;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const series = useMemo(() => {
+    if (!tranResult?.ok) return [];
+    return probes
+      .filter((p) => p.nodeId !== undefined && tranResult.nodeVoltages[p.nodeId])
+      .map((p) => ({
+        probe: p,
+        values: tranResult.nodeVoltages[p.nodeId!],
+      }));
+  }, [tranResult, probes]);
+
+  if (!tranResult) return null;
+  if (!tranResult.ok) {
+    return (
+      <div className="sim-empty-msg">
+        過渡解析を実行できませんでした。上部の診断メッセージを確認してください。
+      </div>
+    );
+  }
+  if (series.length === 0) {
+    return (
+      <div className="sim-empty-msg">
+        プローブが選択されていません。「プローブ追加」から観測したいノードを選択してください。
+      </div>
+    );
+  }
+
+  const W = 720;
+  const H = 170;
+  const padL = 58;
+  const padR = 16;
+  const padT = 14;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const s of series) {
+    for (const v of s.values) {
+      if (v < yMin) yMin = v;
+      if (v > yMax) yMax = v;
+    }
+  }
+  if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+    yMin = -1;
+    yMax = 1;
+  }
+  if (Math.abs(yMax - yMin) < 1e-6) {
+    const pad = Math.max(0.5, Math.abs(yMax) * 0.2);
+    yMin -= pad;
+    yMax += pad;
+  } else {
+    const margin = (yMax - yMin) * 0.1;
+    yMin -= margin;
+    yMax += margin;
+  }
+
+  const times = tranResult.times;
+  const tMax = times[times.length - 1] || 1;
+  const xOf = (t: number) => padL + (t / tMax) * plotW;
+  const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
+
+  const yTicks = [yMax, (yMax + yMin) / 2, yMin];
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * tMax);
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+    const idx = Math.round(frac * (times.length - 1));
+    setHoverIdx(idx);
+  };
+
+  return (
+    <div className="sim-plot-wrap">
+      {hoverIdx !== null && (
+        <div className="sim-cursor-readout">
+          <span className="cursor-x">t = {formatEngineeringValue(times[hoverIdx], 's')}</span>
+          {series.map((s) => (
+            <span key={s.probe.id} style={{ color: s.probe.color }}>
+              {s.probe.label}: {formatEngineeringValue(s.values[hoverIdx], 'V')}
+            </span>
+          ))}
+        </div>
+      )}
+      <svg
+        ref={svgRef}
+        className="sim-plot-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {/* Horizontal grid & Y labels */}
+        {yTicks.map((val, i) => {
+          const y = yOf(val);
+          return (
+            <g key={i}>
+              <line x1={padL} y1={y} x2={W - padR} y2={y} className="sim-grid-line" />
+              <text x={padL - 6} y={y + 3} textAnchor="end" className="sim-axis-label">
+                {formatEngineeringValue(val, 'V')}
+              </text>
+            </g>
+          );
+        })}
+        {/* Zero reference line */}
+        {yMin < 0 && yMax > 0 && (
+          <line x1={padL} y1={yOf(0)} x2={W - padR} y2={yOf(0)} className="sim-zero-line" />
+        )}
+        {/* Vertical grid & X labels */}
+        {xTicks.map((t, i) => {
+          const x = xOf(t);
+          return (
+            <g key={i}>
+              <line x1={x} y1={padT} x2={x} y2={H - padB} className="sim-grid-line" />
+              <text x={x} y={H - 8} textAnchor="middle" className="sim-axis-label">
+                {formatEngineeringValue(t, 's')}
+              </text>
+            </g>
+          );
+        })}
+        {/* Waveforms */}
+        {series.map((s) => {
+          const pts = s.values.map((v, i) => `${xOf(times[i]).toFixed(1)},${yOf(v).toFixed(1)}`);
+          return (
+            <polyline
+              key={s.probe.id}
+              points={pts.join(' ')}
+              fill="none"
+              stroke={s.probe.color}
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+        {/* Hover crosshair */}
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={xOf(times[hoverIdx])}
+              y1={padT}
+              x2={xOf(times[hoverIdx])}
+              y2={H - padB}
+              className="sim-cursor-line"
+            />
+            {series.map((s) => (
+              <circle
+                key={s.probe.id}
+                cx={xOf(times[hoverIdx])}
+                cy={yOf(s.values[hoverIdx])}
+                r="3.5"
+                fill={s.probe.color}
+                stroke="#0f172a"
+                strokeWidth="1.2"
+              />
+            ))}
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+};
+
+const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+  const { acResult, probes } = sim;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const series = useMemo(() => {
+    if (!acResult?.ok) return [];
+    return probes
+      .filter((p) => p.nodeId !== undefined && acResult.nodeMagDb[p.nodeId])
+      .map((p) => ({
+        probe: p,
+        magDb: acResult.nodeMagDb[p.nodeId!],
+        phaseDeg: acResult.nodePhaseDeg[p.nodeId!],
+      }));
+  }, [acResult, probes]);
+
+  if (!acResult) return null;
+  if (!acResult.ok) {
+    return (
+      <div className="sim-empty-msg">
+        AC 周波数解析を実行できませんでした。上部の診断メッセージを確認してください。
+      </div>
+    );
+  }
+  if (series.length === 0) {
+    return (
+      <div className="sim-empty-msg">
+        プローブが選択されていません。「プローブ追加」から観測したいノードを選択してください。
+      </div>
+    );
+  }
+
+  const W = 720;
+  const H = 186;
+  const padL = 56;
+  const padR = 16;
+  const padT = 10;
+  const gap = 14;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const magH = (H - padT - padB - gap) * 0.56;
+  const phTop = padT + magH + gap;
+  const phH = (H - padT - padB - gap) * 0.44;
+
+  const freqs = acResult.frequencies;
+  const logMin = Math.log10(Math.max(1e-3, freqs[0]));
+  const logMax = Math.log10(Math.max(freqs[0] * 1.1, freqs[freqs.length - 1]));
+
+  let dbMin = Infinity;
+  let dbMax = -Infinity;
+  for (const s of series) {
+    for (const v of s.magDb) {
+      const clamped = Math.max(-100, Math.min(80, v));
+      if (clamped < dbMin) dbMin = clamped;
+      if (clamped > dbMax) dbMax = clamped;
+    }
+  }
+  if (!Number.isFinite(dbMin) || !Number.isFinite(dbMax)) {
+    dbMin = -40;
+    dbMax = 20;
+  }
+  if (dbMax - dbMin < 10) {
+    dbMin = Math.floor((dbMin - 10) / 10) * 10;
+    dbMax = Math.ceil((dbMax + 10) / 10) * 10;
+  } else {
+    dbMin = Math.floor((dbMin - 4) / 10) * 10;
+    dbMax = Math.ceil((dbMax + 4) / 10) * 10;
+  }
+
+  const xOf = (f: number) => padL + ((Math.log10(f) - logMin) / (logMax - logMin)) * plotW;
+  const yMag = (db: number) => {
+    const c = Math.max(dbMin, Math.min(dbMax, db));
+    return padT + ((dbMax - c) / (dbMax - dbMin)) * magH;
+  };
+  const yPh = (deg: number) => phTop + ((180 - deg) / 360) * phH;
+
+  const decadeTicks: number[] = [];
+  for (let exp = Math.ceil(logMin); exp <= Math.floor(logMax); exp++) {
+    decadeTicks.push(Math.pow(10, exp));
+  }
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+    const targetLog = logMin + frac * (logMax - logMin);
+    let best = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < freqs.length; i++) {
+      const diff = Math.abs(Math.log10(freqs[i]) - targetLog);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = i;
+      }
+    }
+    setHoverIdx(best);
+  };
+
+  return (
+    <div className="sim-plot-wrap">
+      {hoverIdx !== null && (
+        <div className="sim-cursor-readout">
+          <span className="cursor-x">f = {formatEngineeringValue(freqs[hoverIdx], 'Hz')}</span>
+          {series.map((s) => (
+            <span key={s.probe.id} style={{ color: s.probe.color }}>
+              {s.probe.label}: {s.magDb[hoverIdx].toFixed(2)} dB / {s.phaseDeg[hoverIdx].toFixed(1)}
+              °
+            </span>
+          ))}
+        </div>
+      )}
+      <svg
+        ref={svgRef}
+        className="sim-plot-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {/* Decade vertical lines across both panels */}
+        {decadeTicks.map((f) => {
+          const x = xOf(f);
+          return (
+            <g key={f}>
+              <line x1={x} y1={padT} x2={x} y2={padT + magH} className="sim-grid-line" />
+              <line x1={x} y1={phTop} x2={x} y2={phTop + phH} className="sim-grid-line" />
+              <text x={x} y={H - 5} textAnchor="middle" className="sim-axis-label">
+                {formatEngineeringValue(f, 'Hz')}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Magnitude Y ticks */}
+        {[dbMax, (dbMax + dbMin) / 2, dbMin].map((db, i) => (
+          <g key={i}>
+            <line x1={padL} y1={yMag(db)} x2={W - padR} y2={yMag(db)} className="sim-grid-line" />
+            <text x={padL - 6} y={yMag(db) + 3} textAnchor="end" className="sim-axis-label">
+              {db.toFixed(0)} dB
+            </text>
+          </g>
+        ))}
+        {/* -3 dB reference line */}
+        {dbMin < -3 && dbMax > -3 && (
+          <line
+            x1={padL}
+            y1={yMag(-3)}
+            x2={W - padR}
+            y2={yMag(-3)}
+            stroke="rgba(245,158,11,0.45)"
+            strokeDasharray="4 3"
+          />
+        )}
+
+        {/* Phase Y ticks */}
+        {[180, 0, -180].map((deg) => (
+          <g key={deg}>
+            <line x1={padL} y1={yPh(deg)} x2={W - padR} y2={yPh(deg)} className="sim-grid-line" />
+            <text x={padL - 6} y={yPh(deg) + 3} textAnchor="end" className="sim-axis-label">
+              {deg}°
+            </text>
+          </g>
+        ))}
+
+        {/* Magnitude & Phase Curves */}
+        {series.map((s) => {
+          const magPts = s.magDb
+            .map((db, i) => `${xOf(freqs[i]).toFixed(1)},${yMag(db).toFixed(1)}`)
+            .join(' ');
+          const phPts = s.phaseDeg
+            .map((deg, i) => `${xOf(freqs[i]).toFixed(1)},${yPh(deg).toFixed(1)}`)
+            .join(' ');
+          return (
+            <g key={s.probe.id}>
+              <polyline
+                points={magPts}
+                fill="none"
+                stroke={s.probe.color}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+              <polyline
+                points={phPts}
+                fill="none"
+                stroke={s.probe.color}
+                strokeWidth="1.6"
+                strokeDasharray="4 2"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          );
+        })}
+
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={xOf(freqs[hoverIdx])}
+              y1={padT}
+              x2={xOf(freqs[hoverIdx])}
+              y2={phTop + phH}
+              className="sim-cursor-line"
+            />
+            {series.map((s) => (
+              <g key={s.probe.id}>
+                <circle
+                  cx={xOf(freqs[hoverIdx])}
+                  cy={yMag(s.magDb[hoverIdx])}
+                  r="3.2"
+                  fill={s.probe.color}
+                />
+                <circle
+                  cx={xOf(freqs[hoverIdx])}
+                  cy={yPh(s.phaseDeg[hoverIdx])}
+                  r="2.8"
+                  fill={s.probe.color}
+                />
+              </g>
+            ))}
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+};
+
+export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onStartResize }) => {
+  const {
+    analysisMode,
+    setAnalysisMode,
+    stopTime,
+    setStopTime,
+    acStartHz,
+    acStopHz,
+    setAcStartHz,
+    setAcStopHz,
+    showVoltageColors,
+    setShowVoltageColors,
+    showNodeBadges,
+    setShowNodeBadges,
+    probeToolActive,
+    setProbeToolActive,
+    probes,
+    toggleNodeProbe,
+    removeProbe,
+    dcResult,
+    tranResult,
+    acResult,
+  } = sim;
+
+  const activeDiagnostics =
+    analysisMode === 'dc'
+      ? (dcResult?.diagnostics ?? [])
+      : analysisMode === 'tran'
+        ? (tranResult?.diagnostics ?? [])
+        : (acResult?.diagnostics ?? []);
+
+  const netlist = dcResult?.netlist ?? null;
+  const availableNodes = useMemo(() => {
+    if (!netlist) return [];
+    const list: Array<{ id: number; label: string }> = [];
+    for (let nid = 1; nid <= netlist.nodeCount; nid++) {
+      list.push({ id: nid, label: netlist.nodeLabels[nid] ?? `N${nid}` });
+    }
+    return list;
+  }, [netlist]);
+
+  const probedSet = useMemo(
+    () => new Set(probes.map((p) => p.nodeId).filter((n): n is number => n !== undefined)),
+    [probes],
+  );
+
+  const modes: Array<{ id: SimAnalysisMode; label: string; icon: React.ReactNode }> = [
+    { id: 'dc', label: 'DC 動作点', icon: <Table2 size={13} /> },
+    { id: 'tran', label: '過渡波形 (Tran)', icon: <Activity size={13} /> },
+    { id: 'ac', label: 'AC ボード線図', icon: <LineChart size={13} /> },
+  ];
+
+  return (
+    <section className="sim-dock" style={{ height }} aria-label="回路シミュレーション結果">
+      <div
+        className="sim-dock-resize-handle"
+        onMouseDown={onStartResize}
+        title="ドラッグでシミュレーションパネルの高さを調整"
+        role="separator"
+        aria-orientation="horizontal"
+      />
+
+      <div className="sim-dock-toolbar">
+        <div className="sim-mode-tabs">
+          {modes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`sim-mode-tab ${analysisMode === m.id ? 'active' : ''}`}
+              onClick={() => setAnalysisMode(m.id)}
+            >
+              {m.icon}
+              <span>{m.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="sim-dock-params">
+          {analysisMode === 'tran' && (
+            <label className="sim-param-ctrl">
+              <span>時間幅</span>
+              <select
+                value={stopTime}
+                onChange={(e) => setStopTime(Number(e.target.value))}
+                aria-label="過渡解析の終了時間"
+              >
+                {STOP_TIME_PRESETS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {analysisMode === 'ac' && (
+            <label className="sim-param-ctrl">
+              <span>帯域</span>
+              <select
+                value={`${acStartHz}-${acStopHz}`}
+                onChange={(e) => {
+                  const found = AC_RANGE_PRESETS.find(
+                    (p) => `${p.startHz}-${p.stopHz}` === e.target.value,
+                  );
+                  if (found) {
+                    setAcStartHz(found.startHz);
+                    setAcStopHz(found.stopHz);
+                  }
+                }}
+                aria-label="AC解析の周波数帯域"
+              >
+                {AC_RANGE_PRESETS.map((p) => (
+                  <option key={p.label} value={`${p.startHz}-${p.stopHz}`}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <button
+            type="button"
+            className={`mini-btn ${probeToolActive ? 'active-amber' : ''}`}
+            onClick={() => setProbeToolActive(!probeToolActive)}
+            title="オンの状態で配線や端子をクリックするとプローブを追加・解除できます"
+          >
+            <Crosshair size={12} /> プローブ選択
+          </button>
+
+          <button
+            type="button"
+            className={`mini-btn ${showVoltageColors ? 'active-blue' : ''}`}
+            onClick={() => setShowVoltageColors(!showVoltageColors)}
+            title="配線の電圧ヒートマップ表示切替"
+          >
+            <Gauge size={12} /> 電圧色
+          </button>
+
+          <button
+            type="button"
+            className={`mini-btn ${showNodeBadges ? 'active-blue' : ''}`}
+            onClick={() => setShowNodeBadges(!showNodeBadges)}
+            title="キャンバス上のノード電位バッジ表示切替"
+          >
+            <Eye size={12} /> 値バッジ
+          </button>
+        </div>
+      </div>
+
+      {/* Probe chips row (for Tran / AC) */}
+      {analysisMode !== 'dc' && (
+        <div className="sim-probe-bar">
+          <span className="sim-probe-title">プローブ:</span>
+          {probes.map((p) => (
+            <span
+              key={p.id}
+              className="sim-probe-chip"
+              style={{ borderColor: p.color, color: p.color }}
+            >
+              <span className="sim-probe-dot" style={{ background: p.color }} />
+              <span>{p.label}</span>
+              <button
+                type="button"
+                className="sim-probe-remove"
+                onClick={() => removeProbe(p.id)}
+                aria-label={`${p.label} プローブを削除`}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+          {availableNodes.length > 0 && (
+            <label className="sim-add-probe-wrap">
+              <Plus size={12} />
+              <select
+                value=""
+                onChange={(e) => {
+                  const nid = Number(e.target.value);
+                  if (nid > 0) toggleNodeProbe(nid);
+                }}
+                aria-label="観測ノードを追加"
+              >
+                <option value="">ノード追加...</option>
+                {availableNodes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {probedSet.has(n.id) ? '✓ ' : ''}
+                    {n.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+
+      <DiagnosticsStrip diagnostics={activeDiagnostics} />
+
+      <div className="sim-dock-body">
+        {analysisMode === 'dc' && dcResult && (
+          <div className="sim-dc-grid">
+            <div className="sim-table-card">
+              <div className="sim-table-head">ノード電位 (対 GND)</div>
+              <table className="sim-table">
+                <thead>
+                  <tr>
+                    <th>ノード</th>
+                    <th>電位</th>
+                    <th>プローブ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {availableNodes.map((n) => {
+                    const v = dcResult.nodeVoltages[n.id] ?? 0;
+                    const isProbed = probedSet.has(n.id);
+                    return (
+                      <tr key={n.id}>
+                        <td className="mono">{n.label}</td>
+                        <td className="mono">{formatEngineeringValue(v, 'V')}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`mini-btn ${isProbed ? 'active-blue' : ''}`}
+                            onClick={() => toggleNodeProbe(n.id)}
+                          >
+                            {isProbed ? '観測中' : '+ 追加'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {availableNodes.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="muted-cell">
+                        解析可能なノードがありません
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="sim-table-card">
+              <div className="sim-table-head">素子 電圧・電流・電力</div>
+              <table className="sim-table">
+                <thead>
+                  <tr>
+                    <th>素子</th>
+                    <th>電圧</th>
+                    <th>電流</th>
+                    <th>電力</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.values(dcResult.componentResults).map((r) => (
+                    <tr key={r.componentId}>
+                      <td className="mono">{r.refDes}</td>
+                      <td className="mono">{formatEngineeringValue(r.voltage, 'V')}</td>
+                      <td className="mono">{formatEngineeringValue(r.current, 'A')}</td>
+                      <td className="mono">{formatEngineeringValue(r.power, 'W')}</td>
+                    </tr>
+                  ))}
+                  {Object.keys(dcResult.componentResults).length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="muted-cell">
+                        解析可能な素子がありません
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {analysisMode === 'tran' && <TransientPlot sim={sim} />}
+        {analysisMode === 'ac' && <BodePlot sim={sim} />}
+      </div>
+    </section>
+  );
+};

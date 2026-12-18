@@ -2,7 +2,9 @@ import { getComponentBounds, getComponentPins, getPinWorldPos, GRID_SIZE } from 
 import { computeComponentLabels } from '../core/labelLayout';
 import { layoutMathLabel } from '../core/mathLabel';
 import { findWireCrossings, findWireJunctions } from '../core/routing';
+import { formatEngineeringValue } from '../core/solver';
 import { buildConnectedPinMap, buildSymbolPrimitives, SymbolPrimitive } from '../core/symbols';
+import type { SimOverlayData } from '../store/useAnalogSimulation';
 import {
   CanvasTheme,
   ComponentInstance,
@@ -492,6 +494,32 @@ export interface CanvasRenderState {
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
   ghostComponent: ComponentInstance | null;
   replaceTargetId: string | null;
+  simOverlay?: SimOverlayData | null;
+}
+
+function mapVoltageToColor(v: number, maxAbs: number, theme: CanvasTheme): string {
+  const norm = Math.max(-1, Math.min(1, v / Math.max(0.5, maxAbs)));
+  if (Math.abs(v) < 1e-4) {
+    return theme === 'paper' ? '#16a34a' : '#22c55e';
+  }
+  if (norm > 0) {
+    // 0 -> green (#22c55e), +0.5 -> amber (#f59e0b), +1 -> red (#ef4444)
+    return norm > 0.55
+      ? theme === 'paper'
+        ? '#dc2626'
+        : '#f87171'
+      : theme === 'paper'
+        ? '#d97706'
+        : '#fbbf24';
+  }
+  // negative -> cool sky / blue
+  return norm < -0.55
+    ? theme === 'paper'
+      ? '#2563eb'
+      : '#60a5fa'
+    : theme === 'paper'
+      ? '#0284c7'
+      : '#38bdf8';
 }
 
 export function renderSchematicCanvas(
@@ -551,12 +579,33 @@ export function renderSchematicCanvas(
   }
   const junctions = findWireJunctions(sheet.wires);
 
+  const simOverlay = state.simOverlay?.active ? state.simOverlay : null;
+  const probeColorByNode = new Map<number, string>();
+  if (simOverlay) {
+    for (const p of simOverlay.probes) {
+      if (p.nodeId !== undefined) probeColorByNode.set(p.nodeId, p.color);
+    }
+  }
+
   // Draw wires (sharp 90° angles!)
   for (const wire of sheet.wires) {
     const isSel = state.selectedWireIds.has(wire.id);
     const isHov = state.hoveredWire?.wire.id === wire.id;
-    const color = isSel ? palette.selected : isHov ? palette.hover : palette.wire;
-    const lw = isSel ? 2.4 : isHov ? 2.2 : 1.75;
+    let baseWireColor = palette.wire;
+    if (simOverlay) {
+      const nid = simOverlay.wireToNode.get(wire.id);
+      if (nid !== undefined && probeColorByNode.has(nid)) {
+        baseWireColor = probeColorByNode.get(nid)!;
+      } else if (simOverlay.showVoltageColors && wire.id in simOverlay.wireVoltages) {
+        baseWireColor = mapVoltageToColor(
+          simOverlay.wireVoltages[wire.id],
+          simOverlay.maxAbsVoltage,
+          settings.canvasTheme,
+        );
+      }
+    }
+    const color = isSel ? palette.selected : isHov ? palette.hover : baseWireColor;
+    const lw = isSel ? 2.4 : isHov ? 2.2 : simOverlay?.showVoltageColors ? 2.1 : 1.75;
     drawWirePath(ctx, wire, bridgeMap, color, lw, settings.crossingStyle);
 
     // Floating endpoint rings so users can easily extend disconnected wires
@@ -639,6 +688,66 @@ export function renderSchematicCanvas(
       hoveredPinId,
       connectedPinIds: connectedPinsByComp.get(comp.id),
     });
+  }
+
+  // Simulation floating node voltage badges & probe rings (only in Simulation mode)
+  if (simOverlay && simOverlay.showNodeBadges) {
+    ctx.save();
+    ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    const drawnNodes = new Set<number>();
+
+    // Always draw badges for probed nodes first, then named non-GND nodes (up to 10 badges total)
+    const candidateNodeIds: number[] = [];
+    for (const p of simOverlay.probes) {
+      if (p.nodeId !== undefined && p.nodeId > 0) candidateNodeIds.push(p.nodeId);
+    }
+    for (const nidStr of Object.keys(simOverlay.nodeVoltages)) {
+      const nid = Number(nidStr);
+      if (nid > 0 && !candidateNodeIds.includes(nid)) candidateNodeIds.push(nid);
+    }
+
+    for (const nid of candidateNodeIds.slice(0, 10)) {
+      if (drawnNodes.has(nid)) continue;
+      const pos = simOverlay.nodePositions[nid];
+      const v = simOverlay.nodeVoltages[nid];
+      if (!pos || v === undefined || !Number.isFinite(v)) continue;
+      drawnNodes.add(nid);
+
+      const probeColor = probeColorByNode.get(nid);
+      const label = simOverlay.nodeLabels[nid] ?? `N${nid}`;
+      const text = `${label}: ${formatEngineeringValue(v, 'V')}`;
+      const tw = ctx.measureText(text).width;
+      const padX = 5;
+      const bw = tw + padX * 2;
+      const bh = 18;
+      const bx = pos.x + 8;
+      const by = pos.y - bh - 6;
+
+      // Probe anchor dot
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, probeColor ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fillStyle =
+        probeColor ?? mapVoltageToColor(v, simOverlay.maxAbsVoltage, settings.canvasTheme);
+      ctx.fill();
+      ctx.strokeStyle = palette.bg;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Pill badge
+      ctx.fillStyle =
+        settings.canvasTheme === 'paper' ? 'rgba(15, 23, 42, 0.88)' : 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = probeColor ?? '#475569';
+      ctx.lineWidth = probeColor ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = probeColor ?? '#f8fafc';
+      ctx.fillText(text, bx + padX, by + bh / 2);
+    }
+    ctx.restore();
   }
 
   // Interactive wiring preview (crisp dashed sharp-corner polyline)

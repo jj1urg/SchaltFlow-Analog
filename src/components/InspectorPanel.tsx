@@ -9,15 +9,19 @@ import {
   Trash2,
 } from 'lucide-react';
 import { COMPONENT_CATALOG, getCompatibleReplacementTypes, STANDARD_LABELS } from '../core/catalog';
+import { formatEngineeringValue, parseEngineeringValue } from '../core/solver';
 import {
   ComponentInstance,
   ComponentProps,
+  ComponentSimParams,
   ComponentType,
   LabelPosition,
   MosfetCircleMode,
   MosfetStyle,
+  PortSimMode,
   ProjectDocument,
   SheetDocument,
+  SourceWaveform,
   SumPortSign,
   SymbolStandard,
   VccStyle,
@@ -47,6 +51,7 @@ interface InspectorPanelProps {
   onDeleteSelection: (keepWires?: boolean) => void;
   onRenameSheet: (sheetId: string, name: string) => void;
   onToggleShowPinDots: () => void;
+  simActive?: boolean;
 }
 
 const MATH_CHIPS = [
@@ -91,6 +96,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDeleteSelection,
   onRenameSheet,
   onToggleShowPinDots,
+  simActive = false,
 }) => {
   const [activeMathField, setActiveMathField] = useState<'refDes' | 'value'>('value');
   const refDesInputRef = useRef<HTMLInputElement>(null);
@@ -955,6 +961,259 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 ))}
               </select>
             </div>
+
+            {/* Collapsible Simulation Parameters (Stage 2A) */}
+            {(() => {
+              const t = selectedComp.type;
+              const isSource =
+                t === 'DC_VOLTAGE' ||
+                t === 'BATTERY' ||
+                t === 'AC_VOLTAGE' ||
+                t === 'PULSE_SOURCE' ||
+                t === 'CURRENT_SOURCE';
+              const isPort = t === 'PORT';
+              const isVcc = t === 'VCC';
+              const isPot = t === 'POTENTIOMETER';
+              const isOpamp = t === 'OPAMP';
+              const isPassive =
+                t === 'RESISTOR' ||
+                t === 'VARIABLE_RESISTOR' ||
+                t === 'TRIMMER_RESISTOR' ||
+                t === 'CAPACITOR' ||
+                t === 'CAPACITOR_POL' ||
+                t === 'INDUCTOR' ||
+                t === 'INDUCTOR_CORE';
+              if (!isSource && !isPort && !isVcc && !isPot && !isOpamp && !isPassive) return null;
+
+              const sim = selectedComp.props.sim ?? {};
+              const patchSim = (patch: Partial<ComponentSimParams>) => {
+                onUpdateComponent(selectedComp.id, {}, { sim: { ...sim, ...patch } });
+              };
+              const parsed = parseEngineeringValue(selectedComp.value);
+              const unit = t.includes('CAPACITOR')
+                ? 'F'
+                : t.includes('INDUCTOR')
+                  ? 'H'
+                  : t === 'CURRENT_SOURCE'
+                    ? 'A'
+                    : isSource || isVcc || isPort
+                      ? 'V'
+                      : 'Ω';
+              const defaultWf: SourceWaveform =
+                t === 'AC_VOLTAGE' ? 'sine' : t === 'PULSE_SOURCE' ? 'pulse' : 'dc';
+              const activeWf: SourceWaveform = sim.waveform ?? defaultWf;
+              const portMode: PortSimMode = sim.portMode ?? 'probe';
+
+              return (
+                <details className="sim-inspector-box" open={simActive}>
+                  <summary>シミュレーション設定</summary>
+                  <div className="sim-inspector-body">
+                    {isPassive && (
+                      <div className="sim-parsed-hint">
+                        解析値:{' '}
+                        <strong>
+                          {parsed !== null ? formatEngineeringValue(parsed, unit) : '既定値を使用'}
+                        </strong>
+                      </div>
+                    )}
+
+                    {isPort && (
+                      <div className="field-stack">
+                        <label>端子の役割</label>
+                        <select
+                          className="select-input"
+                          value={portMode}
+                          onChange={(e) => patchSim({ portMode: e.target.value as PortSimMode })}
+                        >
+                          <option value="probe">観測プローブ (出力端子)</option>
+                          <option value="source">仮想入力源 (対 GND 電源)</option>
+                        </select>
+                      </div>
+                    )}
+
+                    {isVcc && (
+                      <div className="field-stack">
+                        <label>電源電圧 (V)</label>
+                        <input
+                          type="number"
+                          className="text-input"
+                          step={0.1}
+                          value={sim.dcValue ?? parsed ?? 5}
+                          onChange={(e) => patchSim({ dcValue: Number(e.target.value) })}
+                        />
+                      </div>
+                    )}
+
+                    {(isSource || (isPort && portMode === 'source')) && (
+                      <>
+                        <div className="field-stack">
+                          <label>波形タイプ</label>
+                          <select
+                            className="select-input"
+                            value={activeWf}
+                            onChange={(e) =>
+                              patchSim({ waveform: e.target.value as SourceWaveform })
+                            }
+                          >
+                            <option value="dc">直流 (DC)</option>
+                            <option value="sine">正弦波 (Sine)</option>
+                            <option value="pulse">矩形波 / ステップ (Pulse)</option>
+                          </select>
+                        </div>
+
+                        {activeWf === 'dc' && (
+                          <div className="field-stack">
+                            <label>直流値 ({unit})</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              step={0.1}
+                              value={sim.dcValue ?? parsed ?? (unit === 'A' ? 0.001 : 5)}
+                              onChange={(e) => patchSim({ dcValue: Number(e.target.value) })}
+                            />
+                          </div>
+                        )}
+
+                        {activeWf === 'sine' && (
+                          <div className="sim-two-col">
+                            <div className="field-stack">
+                              <label>振幅 ({unit})</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                step={0.1}
+                                value={sim.amplitude ?? 1}
+                                onChange={(e) => patchSim({ amplitude: Number(e.target.value) })}
+                              />
+                            </div>
+                            <div className="field-stack">
+                              <label>周波数 (Hz)</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                min={0.1}
+                                step={100}
+                                value={sim.frequency ?? 1000}
+                                onChange={(e) =>
+                                  patchSim({
+                                    frequency: Math.max(0.1, Number(e.target.value) || 1),
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {activeWf === 'pulse' && (
+                          <div className="sim-two-col">
+                            <div className="field-stack">
+                              <label>Low ({unit})</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                step={0.5}
+                                value={sim.pulseLow ?? 0}
+                                onChange={(e) => patchSim({ pulseLow: Number(e.target.value) })}
+                              />
+                            </div>
+                            <div className="field-stack">
+                              <label>High ({unit})</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                step={0.5}
+                                value={sim.pulseHigh ?? 5}
+                                onChange={(e) => patchSim({ pulseHigh: Number(e.target.value) })}
+                              />
+                            </div>
+                            <div className="field-stack">
+                              <label>周波数 (Hz)</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                min={0.1}
+                                step={50}
+                                value={sim.frequency ?? 1000}
+                                onChange={(e) =>
+                                  patchSim({
+                                    frequency: Math.max(0.1, Number(e.target.value) || 1),
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="field-stack">
+                              <label>Duty (0–1)</label>
+                              <input
+                                type="number"
+                                className="text-input"
+                                min={0.05}
+                                max={0.95}
+                                step={0.05}
+                                value={sim.dutyCycle ?? 0.5}
+                                onChange={(e) =>
+                                  patchSim({
+                                    dutyCycle: Math.max(
+                                      0.05,
+                                      Math.min(0.95, Number(e.target.value)),
+                                    ),
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="field-stack">
+                          <label>AC 小信号振幅 ({unit})</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            min={0}
+                            step={0.1}
+                            value={sim.acMagnitude ?? (t === 'AC_VOLTAGE' || isPort ? 1 : 0)}
+                            onChange={(e) =>
+                              patchSim({ acMagnitude: Math.max(0, Number(e.target.value) || 0) })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {isPot && (
+                      <div className="field-stack">
+                        <label>
+                          ワイパー位置 ({Math.round((sim.wiperPosition ?? 0.5) * 100)}%)
+                        </label>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={0.95}
+                          step={0.05}
+                          value={sim.wiperPosition ?? 0.5}
+                          onChange={(e) => patchSim({ wiperPosition: Number(e.target.value) })}
+                        />
+                      </div>
+                    )}
+
+                    {isOpamp && (
+                      <div className="field-stack">
+                        <label>開ループゲイン (A_OL)</label>
+                        <input
+                          type="number"
+                          className="text-input"
+                          min={10}
+                          step={10000}
+                          value={sim.openLoopGain ?? 1e6}
+                          onChange={(e) =>
+                            patchSim({ openLoopGain: Math.max(10, Number(e.target.value) || 1e6) })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                </details>
+              );
+            })()}
 
             {/* Compatible Replacement */}
             {(() => {

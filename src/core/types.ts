@@ -189,8 +189,43 @@ export type VccStyle = 'bar' | 'bar-circle' | 'arrow' | 'circle';
 export type WireLineStyle = 'solid' | 'dashed' | 'dotted';
 export type ExportAspectRatio = 'auto' | '16:9' | '4:3' | '3:2' | '1:1' | '4:5' | '3:4' | 'custom';
 export type ExportAspectFitMode = 'contain' | 'crop';
+export type SourceWaveform = 'dc' | 'sine' | 'pulse';
+export type PortSimMode = 'probe' | 'source';
+
+/** Optional simulation parameters stored cleanly alongside schematic props */
+export interface ComponentSimParams {
+  /** For PORT components: observe voltage as probe (default) or drive as excitation source */
+  portMode?: PortSimMode;
+  /** Excitation waveform for voltage/current sources or source-mode PORT */
+  waveform?: SourceWaveform;
+  /** DC voltage (V) or DC current (A) override (falls back to parsed `value`) */
+  dcValue?: number;
+  /** Peak amplitude (V or A) for sine / pulse sources */
+  amplitude?: number;
+  /** Frequency (Hz) for sine / pulse sources */
+  frequency?: number;
+  /** Phase (degrees) for sine / AC sources */
+  phaseDeg?: number;
+  /** DC offset (V or A) for sine / pulse sources */
+  dcOffset?: number;
+  /** Pulse high value (V or A) */
+  pulseHigh?: number;
+  /** Pulse low value (V or A) */
+  pulseLow?: number;
+  /** Pulse duty cycle (0..1, default 0.5) */
+  dutyCycle?: number;
+  /** AC small-signal magnitude (V or A, default 1 for AC_VOLTAGE or active excitation) */
+  acMagnitude?: number;
+  /** AC small-signal phase (degrees, default 0) */
+  acPhaseDeg?: number;
+  /** Potentiometer wiper ratio (0..1 from pin 1 to pin 2, default 0.5) */
+  wiperPosition?: number;
+  /** Ideal / finite open-loop DC gain for OPAMP (default 1e6) */
+  openLoopGain?: number;
+}
 
 export interface ComponentProps {
+  sim?: ComponentSimParams;
   labelPosition?: LabelPosition;
   showRefDes?: boolean;
   showValue?: boolean;

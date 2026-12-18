@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-18 — v0.10-r0.0 リアルタイム線形 MNA シミュレーション（Stage 2A：DC 動作点・過渡波形・AC ボード線図）
+
+### 実施内容
+
+- **DOM 非依存 Pure TS MNA ソルバ基盤の TDD 実装** (`src/core/solver/{types,valueParser,netlist,linear,mna,index}.ts`, `tests/solver.test.ts`):
+  - `10k\Omega`, `100\mu F`, `4.7mH`, `3.3V` 等の TeX／SI 接頭辞パーサ＆フォーマッタを実装。
+  - 端子 `PinRef`・幾何 T 字交点・同名 `NET_LABEL`・全 `GND` 系（ノード 0 統一）・`VCC` レール・`PORT`（観測プローブ / 仮想入力源）を統合する Union-Find ネットリスト抽出器と回路診断（GND 欠落・Stage 2B/2C 未対応素子通知）を実装。
+  - 実数／複素数 LU 分解による **DC 動作点 (OP)**・**過渡解析 (Tran：初段後退オイラー＋台形法)**・**AC 小信号周波数特性 (Bode 線図)** に対応（R/L/C・ポテンショメータ・スイッチ・独立電圧/電流源・理想オペアンプ・バッファ・電圧/電流計）。
+- **作図モード保護＋シミュレーション UI 統合** (`src/components/TopBar.tsx`, `src/components/SimulationDock.tsx`, `src/components/InspectorPanel.tsx`, `src/components/SchematicCanvas.tsx`, `src/canvas/renderer.ts`, `src/store/useAnalogSimulation.ts`, `src/App.tsx`, `src/styles.css`):
+  - TopBar に `作図 | 解析` セグメント切替を追加し、デフォルト作図モードと SVG/TeX/Typst 出力の品質を維持したまま解析モードへ切替可能にしました。
+  - 解析モード時の配線電圧ヒートマップ色分け・ノード電位バッジ・クリックプローブ選択、折りたたみ「シミュレーション設定」インスペクタ、およびリサイズ可能な下部ドック（DC 動作点表・ホバー計測付きオシロスコープ＆AC ボード線図）を実装しました。
+- **設計ドキュメント整備** (`docs/simulation.md`, `docs/index.md`, `docs/scope.md`):
+  - Stage 2A〜2C のシミュレーション設計書を追加し、OKF インデックスおよびスコープ定義を更新しました。
+
 ## 2026-12-11 — v0.9-r1.3 ExportModal コピーボタン表記の明確化（SVG / LaTeX / Typst）
 
 ### 実施内容

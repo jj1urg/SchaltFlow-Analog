@@ -1,0 +1,158 @@
+import { Point, SourceWaveform } from '../types';
+
+export type SimAnalysisMode = 'dc' | 'tran' | 'ac';
+
+export interface SimDiagnostic {
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  componentId?: string;
+}
+
+export interface SourceExcitation {
+  waveform: SourceWaveform;
+  dcValue: number;
+  amplitude: number;
+  frequency: number;
+  phaseDeg: number;
+  dcOffset: number;
+  pulseLow: number;
+  pulseHigh: number;
+  dutyCycle: number;
+  acMagnitude: number;
+  acPhaseDeg: number;
+}
+
+export type NetlistElement =
+  | {
+      kind: 'resistor';
+      componentId: string;
+      refDes: string;
+      n1: number;
+      n2: number;
+      resistance: number;
+      /** Optional meter tag for Voltmeter/Oscilloscope high-Z sensor */
+      isVoltmeter?: boolean;
+    }
+  | {
+      kind: 'capacitor';
+      componentId: string;
+      refDes: string;
+      n1: number;
+      n2: number;
+      capacitance: number;
+    }
+  | {
+      kind: 'inductor';
+      componentId: string;
+      refDes: string;
+      n1: number;
+      n2: number;
+      inductance: number;
+    }
+  | {
+      kind: 'vsource';
+      componentId: string;
+      refDes: string;
+      nPos: number;
+      nNeg: number;
+      excitation: SourceExcitation;
+      isAmmeter?: boolean;
+    }
+  | {
+      kind: 'isource';
+      componentId: string;
+      refDes: string;
+      /** Current exits nPos into the circuit and enters nNeg */
+      nPos: number;
+      nNeg: number;
+      excitation: SourceExcitation;
+    }
+  | {
+      kind: 'opamp';
+      componentId: string;
+      refDes: string;
+      nPlus: number;
+      nMinus: number;
+      nOut: number;
+      gain: number;
+    };
+
+export interface ExtractedNetlist {
+  hasGround: boolean;
+  /** Count of non-ground nodes (IDs 1..nodeCount; node 0 is GND) */
+  nodeCount: number;
+  nodeLabels: Record<number, string>;
+  nodePositions: Record<number, Point>;
+  /** Key: `${componentId}:${pinId}` -> nodeId */
+  pinToNode: Map<string, number>;
+  /** Key: wireId -> nodeId */
+  wireToNode: Map<string, number>;
+  elements: NetlistElement[];
+  diagnostics: SimDiagnostic[];
+}
+
+export interface ComponentDcResult {
+  componentId: string;
+  refDes: string;
+  voltage: number;
+  current: number;
+  power: number;
+}
+
+export interface DcResult {
+  ok: boolean;
+  netlist: ExtractedNetlist;
+  nodeVoltages: Record<number, number>;
+  wireVoltages: Record<string, number>;
+  componentResults: Record<string, ComponentDcResult>;
+  diagnostics: SimDiagnostic[];
+}
+
+export interface TransientOptions {
+  /** Total simulation duration in seconds (default: 0.005 = 5ms) */
+  stopTime?: number;
+  /** Number of fixed time steps (default: 250) */
+  steps?: number;
+}
+
+export interface TransientResult {
+  ok: boolean;
+  netlist: ExtractedNetlist;
+  times: number[];
+  /** Node voltage waveforms keyed by nodeId */
+  nodeVoltages: Record<number, number[]>;
+  /** Component current waveforms keyed by componentId */
+  componentCurrents: Record<string, number[]>;
+  diagnostics: SimDiagnostic[];
+}
+
+export interface AcOptions {
+  /** Start frequency in Hz (default: 10) */
+  startHz?: number;
+  /** Stop frequency in Hz (default: 1_000_000) */
+  stopHz?: number;
+  /** Log-spaced points per decade (default: 20) */
+  pointsPerDecade?: number;
+  /** Optional extra exact frequencies (Hz) to include in sweep */
+  extraFrequencies?: number[];
+}
+
+export interface AcResult {
+  ok: boolean;
+  netlist: ExtractedNetlist;
+  frequencies: number[];
+  /** Magnitude in dB keyed by nodeId */
+  nodeMagDb: Record<number, number[]>;
+  /** Phase in degrees (-180..180) keyed by nodeId */
+  nodePhaseDeg: Record<number, number[]>;
+  diagnostics: SimDiagnostic[];
+}
+
+export interface SimProbe {
+  id: string;
+  kind: 'node' | 'current';
+  nodeId?: number;
+  componentId?: string;
+  label: string;
+  color: string;
+}

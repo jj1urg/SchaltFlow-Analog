@@ -8,6 +8,7 @@ import { ContextMenu, ContextMenuState } from './components/ContextMenu';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ExportModal, ShortcutsModal } from './components/Modals';
 import { SchematicCanvas } from './components/SchematicCanvas';
+import { SimulationDock } from './components/SimulationDock';
 import { TopBar } from './components/TopBar';
 import { COMPONENT_CATALOG, GRID_SIZE, snapToGrid } from './core/catalog';
 import { buildFeedbackIssueUrl } from './core/feedback';
@@ -20,6 +21,7 @@ import {
   Wire,
 } from './core/types';
 import { APP_VERSION } from './core/version';
+import { useAnalogSimulation } from './store/useAnalogSimulation';
 import { useCloudSync } from './store/useCloudSync';
 import { useSchematicStore } from './store/useSchematicStore';
 
@@ -104,6 +106,29 @@ export const App: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
+
+  const sim = useAnalogSimulation(activeSheet);
+  const [simDockHeight, setSimDockHeight] = useState(248);
+  const simDockResizeRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  const startSimDockResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    simDockResizeRef.current = { startY: e.clientY, startH: simDockHeight };
+    const onMove = (ev: MouseEvent) => {
+      const drag = simDockResizeRef.current;
+      if (!drag) return;
+      const maxH = Math.max(220, Math.round(window.innerHeight * 0.56));
+      const nextH = Math.max(168, Math.min(maxH, drag.startH + (drag.startY - ev.clientY)));
+      setSimDockHeight(nextH);
+    };
+    const onUp = () => {
+      simDockResizeRef.current = null;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const cloudSync = useCloudSync<ProjectDocument>({
     appType: 'analog',
@@ -483,6 +508,8 @@ export const App: React.FC = () => {
           onOpenConflictModal: () => setShowConflictModal(true),
           onSignOut: () => void cloudSync.signOut(),
         }}
+        simActive={sim.simActive}
+        onToggleSimActive={sim.toggleSimActive}
       />
 
       <main className="workspace-main">
@@ -566,31 +593,44 @@ export const App: React.FC = () => {
           </button>
 
           {activeSheet ? (
-            <SchematicCanvas
-              project={project}
-              sheet={activeSheet}
-              selectedComponentIds={selectedComponentIds}
-              selectedWireIds={selectedWireIds}
-              onSelect={(c, w) => {
-                store.setSelectedComponentIds(c);
-                store.setSelectedWireIds(w);
-              }}
-              onAddComponentAt={store.addComponentAt}
-              onReplaceComponent={store.replaceComponent}
-              onMoveComponents={store.moveComponents}
-              onAddWire={store.addWire}
-              onExtendFloatingWire={store.extendFloatingWire}
-              onUpdateWirePoints={store.updateWirePoints}
-              onQuickEditWireLabel={handleQuickEditWireLabel}
-              onOpenContextMenu={setContextMenu}
-              onChangeInputMode={(inputMode) => store.updateSettings({ inputMode })}
-              draggingComponent={draggingComp}
-              dragCursor={dragCursor}
-              onDragOverCanvasChange={setDragOverCanvas}
-              onDropComplete={handleEndDrag}
-              viewportRef={viewportRef}
-              fitTrigger={fitTrigger}
-            />
+            <div className="canvas-and-dock">
+              <div className="canvas-stage-slot">
+                <SchematicCanvas
+                  project={project}
+                  sheet={activeSheet}
+                  selectedComponentIds={selectedComponentIds}
+                  selectedWireIds={selectedWireIds}
+                  onSelect={(c, w) => {
+                    store.setSelectedComponentIds(c);
+                    store.setSelectedWireIds(w);
+                  }}
+                  onAddComponentAt={store.addComponentAt}
+                  onReplaceComponent={store.replaceComponent}
+                  onMoveComponents={store.moveComponents}
+                  onAddWire={store.addWire}
+                  onExtendFloatingWire={store.extendFloatingWire}
+                  onUpdateWirePoints={store.updateWirePoints}
+                  onQuickEditWireLabel={handleQuickEditWireLabel}
+                  onOpenContextMenu={setContextMenu}
+                  onChangeInputMode={(inputMode) => store.updateSettings({ inputMode })}
+                  draggingComponent={draggingComp}
+                  dragCursor={dragCursor}
+                  onDragOverCanvasChange={setDragOverCanvas}
+                  onDropComplete={handleEndDrag}
+                  viewportRef={viewportRef}
+                  fitTrigger={fitTrigger}
+                  simOverlay={sim.overlayData}
+                  onToggleProbeNode={sim.toggleNodeProbe}
+                />
+              </div>
+              {sim.simActive && (
+                <SimulationDock
+                  sim={sim}
+                  height={simDockHeight}
+                  onStartResize={startSimDockResize}
+                />
+              )}
+            </div>
           ) : (
             <div className="empty-stage">
               <Activity size={40} className="accent-amber" />
@@ -651,6 +691,7 @@ export const App: React.FC = () => {
             onToggleShowPinDots={() =>
               store.updateSettings({ showPinDots: !project.settings.showPinDots })
             }
+            simActive={sim.simActive}
           />
         </div>
       </main>

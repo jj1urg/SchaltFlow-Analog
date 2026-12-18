@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AcResult,
+  DcResult,
+  formatEngineeringValue,
+  SimAnalysisMode,
+  SimProbe,
+  solveAcAnalysis,
+  solveDcOperatingPoint,
+  solveTransientAnalysis,
+  TransientResult,
+} from '../core/solver';
+import { Point, SheetDocument } from '../core/types';
+
+export const PROBE_COLORS = [
+  '#38bdf8', // sky
+  '#f59e0b', // amber
+  '#22c55e', // green
+  '#f472b6', // pink
+  '#a78bfa', // violet
+  '#fb7185', // rose
+];
+
+export interface SimOverlayData {
+  active: boolean;
+  showVoltageColors: boolean;
+  showNodeBadges: boolean;
+  probeToolActive: boolean;
+  nodeVoltages: Record<number, number>;
+  wireVoltages: Record<string, number>;
+  nodeLabels: Record<number, string>;
+  nodePositions: Record<number, Point>;
+  wireToNode: Map<string, number>;
+  pinToNode: Map<string, number>;
+  maxAbsVoltage: number;
+  probes: SimProbe[];
+}
+
+export interface AnalogSimulationController {
+  simActive: boolean;
+  setSimActive: (active: boolean) => void;
+  toggleSimActive: () => void;
+  analysisMode: SimAnalysisMode;
+  setAnalysisMode: (mode: SimAnalysisMode) => void;
+  stopTime: number;
+  setStopTime: (sec: number) => void;
+  acStartHz: number;
+  setAcStartHz: (hz: number) => void;
+  acStopHz: number;
+  setAcStopHz: (hz: number) => void;
+  showVoltageColors: boolean;
+  setShowVoltageColors: (v: boolean) => void;
+  showNodeBadges: boolean;
+  setShowNodeBadges: (v: boolean) => void;
+  probeToolActive: boolean;
+  setProbeToolActive: (v: boolean) => void;
+  probes: SimProbe[];
+  toggleNodeProbe: (nodeId: number) => void;
+  removeProbe: (probeId: string) => void;
+  clearProbes: () => void;
+  dcResult: DcResult | null;
+  tranResult: TransientResult | null;
+  acResult: AcResult | null;
+  overlayData: SimOverlayData | null;
+}
+
+export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSimulationController {
+  const [simActive, setSimActive] = useState(false);
+  const [analysisMode, setAnalysisMode] = useState<SimAnalysisMode>('dc');
+  const [stopTime, setStopTime] = useState(0.005); // 5ms
+  const [acStartHz, setAcStartHz] = useState(10);
+  const [acStopHz, setAcStopHz] = useState(1_000_000);
+  const [showVoltageColors, setShowVoltageColors] = useState(true);
+  const [showNodeBadges, setShowNodeBadges] = useState(true);
+  const [probeToolActive, setProbeToolActive] = useState(false);
+  const [probedNodeIdsBySheet, setProbedNodeIdsBySheet] = useState<Record<string, number[]>>({});
+
+  const sheetId = activeSheet?.id ?? '';
+
+  const dcResult = useMemo<DcResult | null>(() => {
+    if (!simActive || !activeSheet) return null;
+    return solveDcOperatingPoint(activeSheet);
+  }, [simActive, activeSheet]);
+
+  const tranResult = useMemo<TransientResult | null>(() => {
+    if (!simActive || !activeSheet || analysisMode !== 'tran') return null;
+    return solveTransientAnalysis(activeSheet, { stopTime, steps: 240 });
+  }, [simActive, activeSheet, analysisMode, stopTime]);
+
+  const acResult = useMemo<AcResult | null>(() => {
+    if (!simActive || !activeSheet || analysisMode !== 'ac') return null;
+    return solveAcAnalysis(activeSheet, {
+      startHz: acStartHz,
+      stopHz: acStopHz,
+      pointsPerDecade: 24,
+    });
+  }, [simActive, activeSheet, analysisMode, acStartHz, acStopHz]);
+
+  const activeNetlist = dcResult?.netlist ?? null;
+
+  // Auto-seed sensible probes when a sheet is simulated for the first time
+  useEffect(() => {
+    if (!simActive || !activeSheet || !activeNetlist) return;
+    setProbedNodeIdsBySheet((prev) => {
+      if (prev[activeSheet.id] && prev[activeSheet.id].length > 0) {
+        // Keep only still-valid node IDs
+        const filtered = prev[activeSheet.id].filter(
+          (nid) => nid > 0 && nid <= activeNetlist.nodeCount,
+        );
+        if (filtered.length > 0) return prev;
+      }
+      const seeded: number[] = [];
+      // Prefer PORT nodes in probe mode (e.g. V_out), then other named nodes
+      for (const comp of activeSheet.components) {
+        if (comp.type === 'PORT' && comp.props.sim?.portMode !== 'source') {
+          const nid = activeNetlist.pinToNode.get(`${comp.id}:p`);
+          if (nid && nid > 0 && !seeded.includes(nid)) seeded.push(nid);
+        }
+      }
+      // Also include a source PORT or primary input node so input vs output comparison is immediate
+      for (const comp of activeSheet.components) {
+        if (seeded.length >= 2) break;
+        if (
+          comp.type === 'AC_VOLTAGE' ||
+          comp.type === 'PULSE_SOURCE' ||
+          comp.type === 'DC_VOLTAGE' ||
+          (comp.type === 'PORT' && comp.props.sim?.portMode === 'source')
+        ) {
+          const pinId = comp.type === 'PORT' ? 'p' : 'pos';
+          const nid = activeNetlist.pinToNode.get(`${comp.id}:${pinId}`);
+          if (nid && nid > 0 && !seeded.includes(nid)) seeded.push(nid);
+        }
+      }
+      if (seeded.length === 0 && activeNetlist.nodeCount >= 1) {
+        seeded.push(1);
+        if (activeNetlist.nodeCount >= 2) seeded.push(2);
+      }
+      return { ...prev, [activeSheet.id]: seeded };
+    });
+  }, [simActive, activeSheet, activeNetlist]);
+
+  const probes = useMemo<SimProbe[]>(() => {
+    if (!activeNetlist || !sheetId) return [];
+    const ids = probedNodeIdsBySheet[sheetId] ?? [];
+    return ids
+      .filter((nid) => nid > 0 && nid <= activeNetlist.nodeCount)
+      .map((nid, idx) => ({
+        id: `node:${nid}`,
+        kind: 'node' as const,
+        nodeId: nid,
+        label: activeNetlist.nodeLabels[nid] ?? `N${nid}`,
+        color: PROBE_COLORS[idx % PROBE_COLORS.length],
+      }));
+  }, [activeNetlist, sheetId, probedNodeIdsBySheet]);
+
+  const toggleNodeProbe = useCallback(
+    (nodeId: number) => {
+      if (!sheetId || nodeId <= 0) return;
+      setProbedNodeIdsBySheet((prev) => {
+        const cur = prev[sheetId] ?? [];
+        const exists = cur.includes(nodeId);
+        const next = exists ? cur.filter((n) => n !== nodeId) : [...cur, nodeId];
+        return { ...prev, [sheetId]: next };
+      });
+    },
+    [sheetId],
+  );
+
+  const removeProbe = useCallback(
+    (probeId: string) => {
+      if (!sheetId) return;
+      const m = probeId.match(/^node:(\d+)$/);
+      if (!m) return;
+      const nid = Number(m[1]);
+      setProbedNodeIdsBySheet((prev) => ({
+        ...prev,
+        [sheetId]: (prev[sheetId] ?? []).filter((n) => n !== nid),
+      }));
+    },
+    [sheetId],
+  );
+
+  const clearProbes = useCallback(() => {
+    if (!sheetId) return;
+    setProbedNodeIdsBySheet((prev) => ({ ...prev, [sheetId]: [] }));
+  }, [sheetId]);
+
+  const toggleSimActive = useCallback(() => {
+    setSimActive((prev) => {
+      const next = !prev;
+      if (!next) setProbeToolActive(false);
+      return next;
+    });
+  }, []);
+
+  const overlayData = useMemo<SimOverlayData | null>(() => {
+    if (!simActive || !dcResult) return null;
+    let maxAbs = 1;
+    for (const v of Object.values(dcResult.nodeVoltages)) {
+      if (Number.isFinite(v)) maxAbs = Math.max(maxAbs, Math.abs(v));
+    }
+    return {
+      active: true,
+      showVoltageColors,
+      showNodeBadges,
+      probeToolActive,
+      nodeVoltages: dcResult.nodeVoltages,
+      wireVoltages: dcResult.wireVoltages,
+      nodeLabels: dcResult.netlist.nodeLabels,
+      nodePositions: dcResult.netlist.nodePositions,
+      wireToNode: dcResult.netlist.wireToNode,
+      pinToNode: dcResult.netlist.pinToNode,
+      maxAbsVoltage: maxAbs,
+      probes,
+    };
+  }, [simActive, dcResult, showVoltageColors, showNodeBadges, probeToolActive, probes]);
+
+  return {
+    simActive,
+    setSimActive,
+    toggleSimActive,
+    analysisMode,
+    setAnalysisMode,
+    stopTime,
+    setStopTime,
+    acStartHz,
+    setAcStartHz,
+    acStopHz,
+    setAcStopHz,
+    showVoltageColors,
+    setShowVoltageColors,
+    showNodeBadges,
+    setShowNodeBadges,
+    probeToolActive,
+    setProbeToolActive,
+    probes,
+    toggleNodeProbe,
+    removeProbe,
+    clearProbes,
+    dcResult,
+    tranResult,
+    acResult,
+    overlayData,
+  };
+}
+
+export { formatEngineeringValue };

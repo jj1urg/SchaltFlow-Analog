@@ -18,9 +18,10 @@ generated:
 
 | ファイル                             | `type`          | 概要                                                                                |
 | ------------------------------------ | --------------- | ----------------------------------------------------------------------------------- |
-| [scope.md](./scope.md)               | `policy`        | Stage 1 回路図エディタのコア価値（やること）と現フェーズの非ゴール規定              |
+| [scope.md](./scope.md)               | `policy`        | 回路図エディタと段階的シミュレーション（Stage 2A〜2C）のスコープおよび非ゴール規定  |
 | [architecture.md](./architecture.md) | `architecture`  | 技術選定、ディレクトリ構成、規格記号モデル、A* 直交ルータ、SVG/TeX/Typst 出力、配信 |
 | [features.md](./features.md)         | `specification` | 操作体系、標準規格 (IEC/JIS, IEEE/ANSI, 旧JIS)、搭載素子、数式ラベル、出力仕様      |
+| [simulation.md](./simulation.md)     | `specification` | 教育用リアルタイム MNA シミュレーション設計（Stage 2A〜2C）・UI 統合・ソルバ仕様    |
 | [versioning.md](./versioning.md)     | `policy`        | 独自バージョニング `vx.y-rz.w`、SemVer/`package.json` 整合、Jujutsu (`jj`) 運用     |
 
 ---

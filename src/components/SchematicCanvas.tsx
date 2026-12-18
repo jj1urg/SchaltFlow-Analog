@@ -48,6 +48,7 @@ import {
   SheetDocument,
   Wire,
 } from '../core/types';
+import type { SimOverlayData } from '../store/useAnalogSimulation';
 import { DragComponentPayload } from './ComponentPalette';
 import { ContextMenuState } from './ContextMenu';
 
@@ -88,6 +89,8 @@ interface SchematicCanvasProps {
   onDropComplete: () => void;
   viewportRef: React.MutableRefObject<Viewport>;
   fitTrigger: number;
+  simOverlay?: SimOverlayData | null;
+  onToggleProbeNode?: (nodeId: number) => void;
 }
 
 interface WiringSession {
@@ -119,6 +122,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   onDropComplete,
   viewportRef,
   fitTrigger,
+  simOverlay,
+  onToggleProbeNode,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -281,6 +286,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     marquee,
     ghostComponent,
     replaceTargetId,
+    simOverlay,
   });
   renderParamsRef.current = {
     project,
@@ -297,6 +303,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     marquee,
     ghostComponent,
     replaceTargetId,
+    simOverlay,
   };
 
   const drawCanvasNow = useCallback(() => {
@@ -417,6 +424,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     marquee,
     ghostComponent,
     replaceTargetId,
+    simOverlay,
   ]);
 
   const sheetViewportsRef = useRef<Map<string, Viewport>>(new Map());
@@ -1332,6 +1340,39 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
 
     if (e.button !== 0) return;
 
+    // Simulation click-to-probe mode: clicking a pin, wire, or PORT toggles its voltage probe
+    if (simOverlay?.active && simOverlay.probeToolActive && onToggleProbeNode) {
+      const tol = 11 / Math.sqrt(curVp.zoom);
+      const pHit = hitTestPin(worldPt, sheet, tol);
+      if (pHit) {
+        const nid = simOverlay.pinToNode.get(`${pHit.component.id}:${pHit.pin.id}`);
+        if (nid && nid > 0) {
+          onToggleProbeNode(nid);
+          return;
+        }
+      }
+      const wHit = hitTestWire(worldPt, sheet, 8 / Math.sqrt(curVp.zoom));
+      if (wHit) {
+        const nid = simOverlay.wireToNode.get(wHit.wire.id);
+        if (nid && nid > 0) {
+          onToggleProbeNode(nid);
+          return;
+        }
+      }
+      const cHit = hitTestComponent(worldPt, sheet);
+      if (
+        cHit &&
+        (cHit.type === 'PORT' || cHit.type === 'TEST_POINT' || cHit.type === 'NET_LABEL')
+      ) {
+        const nid = simOverlay.pinToNode.get(`${cHit.id}:p`);
+        if (nid && nid > 0) {
+          onToggleProbeNode(nid);
+          return;
+        }
+      }
+      return;
+    }
+
     const gs = project.settings.gridSize || GRID_SIZE;
     const pinHit = hitTestPin(worldPt, sheet, 11 / Math.sqrt(curVp.zoom));
     const floatHit = !pinHit
@@ -1709,7 +1750,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`canvas-container ${cursorClass}`}
+      className={`canvas-container ${simOverlay?.probeToolActive ? 'cursor-crosshair' : cursorClass}`}
       onDragOver={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = replaceTargetId ? 'move' : 'copy';

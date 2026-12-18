@@ -7,6 +7,8 @@ import {
   HelpCircle,
   MessageSquarePlus,
   Moon,
+  PenTool,
+  Play,
   Plus,
   Redo2,
   Save,
@@ -46,6 +48,8 @@ interface TopBarProps {
   onOpenFeedback: () => void;
   onLoadSamples: () => void;
   cloudSync: CloudSyncToolbarProps;
+  simActive: boolean;
+  onToggleSimActive: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -72,6 +76,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenFeedback,
   onLoadSamples,
   cloudSync,
+  simActive,
+  onToggleSimActive,
 }) => {
   const openFileRef = useRef<HTMLInputElement>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
@@ -113,8 +119,35 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </div>
 
-        {/* Standard Selector + Paper/Dark + Crossing + Route Mode */}
+        {/* Standard Selector + Paper/Dark + Crossing + Route Mode + Draw/Sim Switch */}
         <div className="toolbar-group">
+          <div className="mode-segment" role="group" aria-label="作図 / シミュレーションモード切替">
+            <button
+              type="button"
+              className={`mode-seg-btn ${!simActive ? 'active' : ''}`}
+              onClick={() => {
+                if (simActive) onToggleSimActive();
+              }}
+              data-tooltip="作図モード（出版品質の回路図編集）"
+            >
+              <PenTool size={13} />
+              <span>作図</span>
+            </button>
+            <button
+              type="button"
+              className={`mode-seg-btn sim ${simActive ? 'active' : ''}`}
+              onClick={() => {
+                if (!simActive) onToggleSimActive();
+              }}
+              data-tooltip="シミュレーションモード（DC動作点 / 過渡波形 / ACボード線図）"
+            >
+              <Play size={13} />
+              <span>解析</span>
+            </button>
+          </div>
+
+          <div className="divider" />
+
           <label
             className="select-pill"
             data-tooltip="回路記号の標準規格 (IEC/JIS・IEEE/ANSI・旧JIS)"
