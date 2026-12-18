@@ -2430,6 +2430,18 @@ body,
   font-size: 11.5px;
 }
 
+.sim-num-input {
+  width: 54px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  border-radius: 5px;
+  padding: 2px 5px;
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
+
 .sim-probe-bar {
   display: flex;
   flex-wrap: wrap;

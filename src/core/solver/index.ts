@@ -9,13 +9,21 @@ export {
   solveLinearComplex,
   solveLinearReal,
 } from './linear';
-export { solveAcAnalysis, solveDcOperatingPoint, solveTransientAnalysis } from './mna';
+export {
+  solveAcAnalysis,
+  solveDcOperatingPoint,
+  solveDcSweep,
+  solveTransientAnalysis,
+} from './mna';
 export { extractNetlist } from './netlist';
+export { evalBjtModel, evalDiodeModel, evalMosfetModel, evalSaturatingOpAmp } from './nonlinear';
 export type {
   AcOptions,
   AcResult,
   ComponentDcResult,
   DcResult,
+  DcSweepOptions,
+  DcSweepResult,
   ExtractedNetlist,
   NetlistElement,
   SimAnalysisMode,

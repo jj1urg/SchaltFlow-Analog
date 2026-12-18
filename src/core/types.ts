@@ -222,6 +222,20 @@ export interface ComponentSimParams {
   wiperPosition?: number;
   /** Ideal / finite open-loop DC gain for OPAMP (default 1e6) */
   openLoopGain?: number;
+  /** Zener breakdown voltage (V, default 5.1) */
+  zenerVoltage?: number;
+  /** MOSFET threshold voltage magnitude |Vth| (V, default 1.0) */
+  mosVth?: number;
+  /** MOSFET transconductance parameter k = mu*Cox*(W/L) (A/V^2, default 2e-3) */
+  mosKp?: number;
+  /** MOSFET channel-length modulation lambda (1/V, default 0.02) */
+  mosLambda?: number;
+  /** BJT forward current gain beta_F / hFE (default 100) */
+  bjtBeta?: number;
+  /** Output rail high saturation voltage for OPAMP / COMPARATOR (V) */
+  railHigh?: number;
+  /** Output rail low saturation voltage for OPAMP / COMPARATOR (V) */
+  railLow?: number;
 }
 
 export interface ComponentProps {

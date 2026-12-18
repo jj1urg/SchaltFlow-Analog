@@ -974,7 +974,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               const isPort = t === 'PORT';
               const isVcc = t === 'VCC';
               const isPot = t === 'POTENTIOMETER';
-              const isOpamp = t === 'OPAMP';
+              const isOpamp = t === 'OPAMP' || t === 'COMPARATOR';
+              const isZener = t === 'ZENER_DIODE';
+              const isMosfet = t === 'MOSFET_N' || t === 'MOSFET_P';
+              const isBjt = t === 'BJT_NPN' || t === 'BJT_PNP';
               const isPassive =
                 t === 'RESISTOR' ||
                 t === 'VARIABLE_RESISTOR' ||
@@ -983,7 +986,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 t === 'CAPACITOR_POL' ||
                 t === 'INDUCTOR' ||
                 t === 'INDUCTOR_CORE';
-              if (!isSource && !isPort && !isVcc && !isPot && !isOpamp && !isPassive) return null;
+              if (
+                !isSource &&
+                !isPort &&
+                !isVcc &&
+                !isPot &&
+                !isOpamp &&
+                !isPassive &&
+                !isZener &&
+                !isMosfet &&
+                !isBjt
+              ) {
+                return null;
+              }
 
               const sim = selectedComp.props.sim ?? {};
               const patchSim = (patch: Partial<ComponentSimParams>) => {
@@ -1196,16 +1211,119 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     )}
 
                     {isOpamp && (
+                      <>
+                        <div className="field-stack">
+                          <label>開ループゲイン (A_OL)</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            min={10}
+                            step={10000}
+                            value={sim.openLoopGain ?? (t === 'COMPARATOR' ? 1e5 : 1e6)}
+                            onChange={(e) =>
+                              patchSim({
+                                openLoopGain: Math.max(10, Number(e.target.value) || 1e6),
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="sim-two-col">
+                          <div className="field-stack">
+                            <label>上限レール (V)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              placeholder={t === 'COMPARATOR' ? '5' : '理想(無制限)'}
+                              step={0.5}
+                              value={sim.railHigh ?? (t === 'COMPARATOR' ? 5 : '')}
+                              onChange={(e) =>
+                                patchSim({
+                                  railHigh:
+                                    e.target.value === '' ? undefined : Number(e.target.value),
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="field-stack">
+                            <label>下限レール (V)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              placeholder={t === 'COMPARATOR' ? '0' : '理想(無制限)'}
+                              step={0.5}
+                              value={sim.railLow ?? (t === 'COMPARATOR' ? 0 : '')}
+                              onChange={(e) =>
+                                patchSim({
+                                  railLow:
+                                    e.target.value === '' ? undefined : Number(e.target.value),
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {isZener && (
                       <div className="field-stack">
-                        <label>開ループゲイン (A_OL)</label>
+                        <label>ツェナー電圧 V_Z (V)</label>
                         <input
                           type="number"
                           className="text-input"
-                          min={10}
-                          step={10000}
-                          value={sim.openLoopGain ?? 1e6}
+                          min={0.5}
+                          step={0.1}
+                          value={sim.zenerVoltage ?? parsed ?? 5.1}
                           onChange={(e) =>
-                            patchSim({ openLoopGain: Math.max(10, Number(e.target.value) || 1e6) })
+                            patchSim({ zenerVoltage: Math.max(0.5, Number(e.target.value) || 5.1) })
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {isMosfet && (
+                      <div className="sim-two-col">
+                        <div className="field-stack">
+                          <label>閾値 |V_th| (V)</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            min={0.1}
+                            step={0.1}
+                            value={sim.mosVth ?? 1.0}
+                            onChange={(e) =>
+                              patchSim({ mosVth: Math.max(0.1, Number(e.target.value) || 1.0) })
+                            }
+                          />
+                        </div>
+                        <div className="field-stack">
+                          <label>k (mA/V²)</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            min={0.01}
+                            step={0.5}
+                            value={Number(((sim.mosKp ?? 2e-3) * 1000).toFixed(3))}
+                            onChange={(e) =>
+                              patchSim({
+                                mosKp: Math.max(0.01, Number(e.target.value) || 2) / 1000,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {isBjt && (
+                      <div className="field-stack">
+                        <label>電流増幅率 β (h_FE)</label>
+                        <input
+                          type="number"
+                          className="text-input"
+                          min={5}
+                          step={10}
+                          value={sim.bjtBeta ?? 100}
+                          onChange={(e) =>
+                            patchSim({ bjtBeta: Math.max(5, Number(e.target.value) || 100) })
                           }
                         />
                       </div>

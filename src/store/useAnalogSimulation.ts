@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AcResult,
   DcResult,
+  DcSweepResult,
   formatEngineeringValue,
   SimAnalysisMode,
   SimProbe,
   solveAcAnalysis,
   solveDcOperatingPoint,
+  solveDcSweep,
   solveTransientAnalysis,
   TransientResult,
 } from '../core/solver';
@@ -48,6 +50,13 @@ export interface AnalogSimulationController {
   setAcStartHz: (hz: number) => void;
   acStopHz: number;
   setAcStopHz: (hz: number) => void;
+  sweepSourceId: string;
+  setSweepSourceId: (id: string) => void;
+  sweepStart: number;
+  setSweepStart: (v: number) => void;
+  sweepStop: number;
+  setSweepStop: (v: number) => void;
+  sweepableSources: Array<{ id: string; label: string; unit: 'V' | 'A' }>;
   showVoltageColors: boolean;
   setShowVoltageColors: (v: boolean) => void;
   showNodeBadges: boolean;
@@ -61,6 +70,7 @@ export interface AnalogSimulationController {
   dcResult: DcResult | null;
   tranResult: TransientResult | null;
   acResult: AcResult | null;
+  sweepResult: DcSweepResult | null;
   overlayData: SimOverlayData | null;
 }
 
@@ -70,6 +80,9 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
   const [stopTime, setStopTime] = useState(0.005); // 5ms
   const [acStartHz, setAcStartHz] = useState(10);
   const [acStopHz, setAcStopHz] = useState(1_000_000);
+  const [sweepSourceId, setSweepSourceId] = useState('');
+  const [sweepStart, setSweepStart] = useState(0);
+  const [sweepStop, setSweepStop] = useState(5);
   const [showVoltageColors, setShowVoltageColors] = useState(true);
   const [showNodeBadges, setShowNodeBadges] = useState(true);
   const [probeToolActive, setProbeToolActive] = useState(false);
@@ -97,6 +110,44 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
   }, [simActive, activeSheet, analysisMode, acStartHz, acStopHz]);
 
   const activeNetlist = dcResult?.netlist ?? null;
+
+  const sweepableSources = useMemo(() => {
+    if (!activeNetlist || !activeSheet) return [];
+    const compMap = new Map(activeSheet.components.map((c) => [c.id, c]));
+    const list: Array<{ id: string; label: string; unit: 'V' | 'A'; priority: number }> = [];
+    for (const el of activeNetlist.elements) {
+      if ((el.kind === 'vsource' && !el.isAmmeter) || el.kind === 'isource') {
+        const comp = compMap.get(el.componentId);
+        // Prefer input PORT / independent sources over VCC supply rails as default sweep source
+        const priority = comp?.type === 'VCC' ? 1 : 0;
+        list.push({
+          id: el.componentId,
+          label: el.refDes,
+          unit: el.kind === 'isource' ? 'A' : 'V',
+          priority,
+        });
+      }
+    }
+    list.sort((a, b) => a.priority - b.priority);
+    return list.map(({ id, label, unit }) => ({ id, label, unit }));
+  }, [activeNetlist, activeSheet]);
+
+  const effectiveSweepSourceId = useMemo(() => {
+    if (sweepSourceId && sweepableSources.some((s) => s.id === sweepSourceId)) {
+      return sweepSourceId;
+    }
+    return sweepableSources[0]?.id ?? '';
+  }, [sweepSourceId, sweepableSources]);
+
+  const sweepResult = useMemo<DcSweepResult | null>(() => {
+    if (!simActive || !activeSheet || analysisMode !== 'sweep') return null;
+    return solveDcSweep(activeSheet, {
+      sourceId: effectiveSweepSourceId || undefined,
+      startValue: sweepStart,
+      stopValue: sweepStop,
+      steps: 80,
+    });
+  }, [simActive, activeSheet, analysisMode, effectiveSweepSourceId, sweepStart, sweepStop]);
 
   // Auto-seed sensible probes when a sheet is simulated for the first time
   useEffect(() => {
@@ -227,6 +278,13 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     setAcStartHz,
     acStopHz,
     setAcStopHz,
+    sweepSourceId: effectiveSweepSourceId,
+    setSweepSourceId,
+    sweepStart,
+    setSweepStart,
+    sweepStop,
+    setSweepStop,
+    sweepableSources,
     showVoltageColors,
     setShowVoltageColors,
     showNodeBadges,
@@ -240,6 +298,7 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     dcResult,
     tranResult,
     acResult,
+    sweepResult,
     overlayData,
   };
 }

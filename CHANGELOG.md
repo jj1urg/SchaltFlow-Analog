@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-18 — v0.11-r0.0 半導体非線形 MNA 解析・DC スイープ・小信号 AC 線形化（Stage 2B）
+
+### 実施内容
+
+- **非線形半導体モデル＆減衰ニュートン・ラフソン MNA ソルバ** (`src/core/solver/nonlinear.ts`, `src/core/solver/{mna,netlist,types,index}.ts`, `tests/solver_nonlinear.test.ts`):
+  - ダイオード系（`DIODE` / `LED` / `SCHOTTKY_DIODE` / `PHOTODIODE` / 5mA 校正 `ZENER_DIODE`）、Level-1 Shichman-Hodges MOSFET（`MOSFET_N` / `MOSFET_P`）、簡易 Ebers-Moll BJT（`BJT_NPN` / `BJT_PNP`）、およびレール制限 `OPAMP` / `COMPARATOR` のコンパニオンモデルと解析的ヤコビアンを実装しました。
+  - 0.65V ステップ制限付き減衰ニュートン・ラフソン法と Gmin ステッピング収束補助を DC 動作点・過渡解析・DC スイープに統合しました。
+  - AC 周波数解析を DC 動作点ヤコビアンによる小信号線形化へ拡張し、MOSFET/BJT 増幅回路のボード線図計算に対応しました。
+- **DC スイープ UI タブ・半導体インスペクタ設定・CMOS サンプルプリセット** (`src/components/SimulationDock.tsx`, `src/store/useAnalogSimulation.ts`, `src/components/InspectorPanel.tsx`, `src/core/types.ts`, `src/core/samples.ts`, `src/styles.css`):
+  - シミュレーションドックに第 4 タブ `DC スイープ`（掃引電源選択・開始/終了値指定・1:1 `ResizeObserver` SVG XY プロット・ホバー読み取り）を追加しました。
+  - インスペクタの折りたたみ「シミュレーション設定」に `Vz`・`Vth`/`Kp`/`λ`・`β`・レール電圧 `V+`/`V-` を追加し、サンプル「CMOS インバータ」に `V_{DD}=5V` と `V_{in}` 電源プリセットを設定しました。
+
 ## 2026-12-18 — v0.10-r0.2 シミュレーショングラフ 1:1 動的再描画および反転増幅サンプル既定入力源設定
 
 ### 実施内容

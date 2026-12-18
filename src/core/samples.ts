@@ -276,7 +276,13 @@ function createCmosInverterSheet(): SheetDocument {
         rotation: 0,
         refDes: 'V_{DD}',
         value: '',
-        props: { showRefDes: true, showValue: false, vccStyle: 'bar', labelPosition: 'top' },
+        props: {
+          showRefDes: true,
+          showValue: false,
+          vccStyle: 'bar',
+          labelPosition: 'top',
+          sim: { dcValue: 5 },
+        },
       },
       {
         id: 'mp',
@@ -317,7 +323,22 @@ function createCmosInverterSheet(): SheetDocument {
         rotation: 0,
         refDes: 'V_{in}',
         value: '',
-        props: { showRefDes: true, showValue: false, labelPosition: 'left' },
+        props: {
+          showRefDes: true,
+          showValue: false,
+          labelPosition: 'left',
+          sim: {
+            portMode: 'source',
+            waveform: 'pulse',
+            dcValue: 0,
+            pulseLow: 0,
+            pulseHigh: 5,
+            frequency: 1000,
+            dutyCycle: 0.5,
+            acMagnitude: 1,
+            acPhaseDeg: 0,
+          },
+        },
       },
       {
         id: 'vout',

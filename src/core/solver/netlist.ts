@@ -544,11 +544,16 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
         break;
       }
 
-      case 'OPAMP': {
+      case 'OPAMP':
+      case 'COMPARATOR': {
         const swap = Boolean(comp.props.opampSwapInputs);
         const nPlus = pinNode(comp.id, swap ? 'in_top' : 'in_bot');
         const nMinus = pinNode(comp.id, swap ? 'in_bot' : 'in_top');
         const nOut = pinNode(comp.id, 'out');
+        const isComp = comp.type === 'COMPARATOR';
+        const hasPowerPins = Boolean(comp.props.opampPowerPins);
+        const nVp = hasPowerPins ? pinNode(comp.id, 'vp') : undefined;
+        const nVn = hasPowerPins ? pinNode(comp.id, 'vn') : undefined;
         elements.push({
           kind: 'opamp',
           componentId: comp.id,
@@ -556,7 +561,78 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
           nPlus,
           nMinus,
           nOut,
-          gain: comp.props.sim?.openLoopGain ?? 1e6,
+          gain: comp.props.sim?.openLoopGain ?? (isComp ? 1e5 : 1e6),
+          railHigh: comp.props.sim?.railHigh ?? (isComp ? 5 : undefined),
+          railLow: comp.props.sim?.railLow ?? (isComp ? 0 : undefined),
+          nVp,
+          nVn,
+          isComparator: isComp,
+        });
+        break;
+      }
+
+      // Stage 2B Semiconductors: Diodes, MOSFETs, BJTs
+      case 'DIODE':
+      case 'LED':
+      case 'SCHOTTKY_DIODE':
+      case 'ZENER_DIODE':
+      case 'PHOTODIODE': {
+        const parsedVal = parseEngineeringValue(comp.value);
+        let is = 1e-14;
+        let n = 1.0;
+        let zenerVoltage: number | undefined;
+        if (comp.type === 'LED') {
+          is = 1e-19;
+          n = 1.8;
+        } else if (comp.type === 'SCHOTTKY_DIODE') {
+          is = 1e-8;
+          n = 1.05;
+        } else if (comp.type === 'ZENER_DIODE') {
+          zenerVoltage = Math.max(0.5, comp.props.sim?.zenerVoltage ?? parsedVal ?? 5.1);
+        }
+        elements.push({
+          kind: 'diode',
+          componentId: comp.id,
+          refDes,
+          nA: pinNode(comp.id, 'a'),
+          nK: pinNode(comp.id, 'k'),
+          is,
+          n,
+          zenerVoltage,
+        });
+        break;
+      }
+
+      case 'MOSFET_N':
+      case 'MOSFET_P': {
+        elements.push({
+          kind: 'mosfet',
+          componentId: comp.id,
+          refDes,
+          polarity: comp.type === 'MOSFET_N' ? 'n' : 'p',
+          nG: pinNode(comp.id, 'g'),
+          nD: pinNode(comp.id, 'd'),
+          nS: pinNode(comp.id, 's'),
+          vth: Math.abs(comp.props.sim?.mosVth ?? 1.0),
+          kp: Math.max(1e-6, comp.props.sim?.mosKp ?? 2e-3),
+          lambda: Math.max(0, comp.props.sim?.mosLambda ?? 0.02),
+        });
+        break;
+      }
+
+      case 'BJT_NPN':
+      case 'BJT_PNP': {
+        elements.push({
+          kind: 'bjt',
+          componentId: comp.id,
+          refDes,
+          polarity: comp.type === 'BJT_NPN' ? 'npn' : 'pnp',
+          nB: pinNode(comp.id, 'b'),
+          nC: pinNode(comp.id, 'c'),
+          nE: pinNode(comp.id, 'e'),
+          is: 1e-14,
+          betaF: Math.max(1, comp.props.sim?.bjtBeta ?? 100),
+          betaR: 2,
         });
         break;
       }

@@ -10,6 +10,7 @@ import {
   LineChart,
   Plus,
   Table2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { formatEngineeringValue, SimAnalysisMode, SimDiagnostic } from '../core/solver';
@@ -489,6 +490,191 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
   );
 };
 
+const DcSweepPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+  const { sweepResult, probes } = sim;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const boxSize = usePlotBoxSize(wrapRef, 720, 170);
+
+  const series = useMemo(() => {
+    if (!sweepResult?.ok) return [];
+    return probes
+      .filter((p) => p.nodeId !== undefined && sweepResult.nodeVoltages[p.nodeId])
+      .map((p) => ({
+        probe: p,
+        values: sweepResult.nodeVoltages[p.nodeId!],
+      }));
+  }, [sweepResult, probes]);
+
+  if (!sweepResult) return null;
+  if (!sweepResult.ok) {
+    return (
+      <div className="sim-empty-msg">
+        DC スイープを実行できませんでした。上部の診断メッセージを確認してください。
+      </div>
+    );
+  }
+  if (series.length === 0) {
+    return (
+      <div className="sim-empty-msg">
+        プローブが選択されていません。「ノード追加」から観測したいノードを選択してください。
+      </div>
+    );
+  }
+
+  const W = boxSize.width;
+  const H = boxSize.height;
+  const padL = 62;
+  const padR = 16;
+  const padT = 14;
+  const padB = 24;
+  const plotW = Math.max(40, W - padL - padR);
+  const plotH = Math.max(40, H - padT - padB);
+
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const s of series) {
+    for (const v of s.values) {
+      if (v < yMin) yMin = v;
+      if (v > yMax) yMax = v;
+    }
+  }
+  if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+    yMin = 0;
+    yMax = 5;
+  }
+  if (Math.abs(yMax - yMin) < 1e-6) {
+    const pad = Math.max(0.5, Math.abs(yMax) * 0.2);
+    yMin -= pad;
+    yMax += pad;
+  } else {
+    const margin = (yMax - yMin) * 0.08;
+    yMin -= margin;
+    yMax += margin;
+  }
+
+  const xs = sweepResult.sweepValues;
+  const xMin = Math.min(xs[0], xs[xs.length - 1]);
+  const xMax = Math.max(xs[0], xs[xs.length - 1]);
+  const xSpan = Math.max(1e-9, xMax - xMin);
+  const xOf = (v: number) => padL + ((v - xMin) / xSpan) * plotW;
+  const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
+
+  const yTickCount = plotH >= 145 ? 5 : 3;
+  const yTicks = Array.from(
+    { length: yTickCount },
+    (_, i) => yMax - ((yMax - yMin) * i) / (yTickCount - 1),
+  );
+  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => xMin + f * xSpan);
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+    const targetX = xMin + frac * xSpan;
+    let best = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < xs.length; i++) {
+      const d = Math.abs(xs[i] - targetX);
+      if (d < bestDiff) {
+        bestDiff = d;
+        best = i;
+      }
+    }
+    setHoverIdx(best);
+  };
+
+  return (
+    <div ref={wrapRef} className="sim-plot-wrap">
+      {hoverIdx !== null && (
+        <div className="sim-cursor-readout">
+          <span className="cursor-x">
+            {sweepResult.sourceLabel} ={' '}
+            {formatEngineeringValue(xs[hoverIdx], sweepResult.sourceUnit)}
+          </span>
+          {series.map((s) => (
+            <span key={s.probe.id} style={{ color: s.probe.color }}>
+              {s.probe.label}: {formatEngineeringValue(s.values[hoverIdx], 'V')}
+            </span>
+          ))}
+        </div>
+      )}
+      <svg
+        ref={svgRef}
+        className="sim-plot-svg"
+        width={W}
+        height={H}
+        viewBox={`0 0 ${W} ${H}`}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {yTicks.map((val, i) => {
+          const y = yOf(val);
+          return (
+            <g key={i}>
+              <line x1={padL} y1={y} x2={W - padR} y2={y} className="sim-grid-line" />
+              <text x={padL - 6} y={y + 3} textAnchor="end" className="sim-axis-label">
+                {formatEngineeringValue(val, 'V')}
+              </text>
+            </g>
+          );
+        })}
+        {yMin < 0 && yMax > 0 && (
+          <line x1={padL} y1={yOf(0)} x2={W - padR} y2={yOf(0)} className="sim-zero-line" />
+        )}
+        {xTicks.map((val, i) => {
+          const x = xOf(val);
+          return (
+            <g key={i}>
+              <line x1={x} y1={padT} x2={x} y2={H - padB} className="sim-grid-line" />
+              <text x={x} y={H - 7} textAnchor="middle" className="sim-axis-label">
+                {formatEngineeringValue(val, sweepResult.sourceUnit)}
+              </text>
+            </g>
+          );
+        })}
+        {series.map((s) => {
+          const pts = s.values.map((v, i) => `${xOf(xs[i]).toFixed(1)},${yOf(v).toFixed(1)}`);
+          return (
+            <polyline
+              key={s.probe.id}
+              points={pts.join(' ')}
+              fill="none"
+              stroke={s.probe.color}
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={xOf(xs[hoverIdx])}
+              y1={padT}
+              x2={xOf(xs[hoverIdx])}
+              y2={H - padB}
+              className="sim-cursor-line"
+            />
+            {series.map((s) => (
+              <circle
+                key={s.probe.id}
+                cx={xOf(xs[hoverIdx])}
+                cy={yOf(s.values[hoverIdx])}
+                r="3.5"
+                fill={s.probe.color}
+                stroke="#0f172a"
+                strokeWidth="1.2"
+              />
+            ))}
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+};
+
 export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onStartResize }) => {
   const {
     analysisMode,
@@ -499,6 +685,13 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
     acStopHz,
     setAcStartHz,
     setAcStopHz,
+    sweepSourceId,
+    setSweepSourceId,
+    sweepStart,
+    setSweepStart,
+    sweepStop,
+    setSweepStop,
+    sweepableSources,
     showVoltageColors,
     setShowVoltageColors,
     showNodeBadges,
@@ -511,6 +704,7 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
     dcResult,
     tranResult,
     acResult,
+    sweepResult,
   } = sim;
 
   const activeDiagnostics =
@@ -518,7 +712,9 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
       ? (dcResult?.diagnostics ?? [])
       : analysisMode === 'tran'
         ? (tranResult?.diagnostics ?? [])
-        : (acResult?.diagnostics ?? []);
+        : analysisMode === 'ac'
+          ? (acResult?.diagnostics ?? [])
+          : (sweepResult?.diagnostics ?? []);
 
   const netlist = dcResult?.netlist ?? null;
   const availableNodes = useMemo(() => {
@@ -539,6 +735,7 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
     { id: 'dc', label: 'DC 動作点', icon: <Table2 size={13} /> },
     { id: 'tran', label: '過渡波形 (Tran)', icon: <Activity size={13} /> },
     { id: 'ac', label: 'AC ボード線図', icon: <LineChart size={13} /> },
+    { id: 'sweep', label: 'DC スイープ', icon: <TrendingUp size={13} /> },
   ];
 
   return (
@@ -606,6 +803,45 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
                 ))}
               </select>
             </label>
+          )}
+          {analysisMode === 'sweep' && (
+            <>
+              <label className="sim-param-ctrl">
+                <span>電源</span>
+                <select
+                  value={sweepSourceId}
+                  onChange={(e) => setSweepSourceId(e.target.value)}
+                  aria-label="DCスイープ対象電源"
+                >
+                  {sweepableSources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label} ({s.unit})
+                    </option>
+                  ))}
+                  {sweepableSources.length === 0 && <option value="">電源なし</option>}
+                </select>
+              </label>
+              <label className="sim-param-ctrl">
+                <span>範囲</span>
+                <input
+                  type="number"
+                  className="sim-num-input"
+                  step={0.5}
+                  value={sweepStart}
+                  onChange={(e) => setSweepStart(Number(e.target.value))}
+                  aria-label="スイープ開始値"
+                />
+                <span>〜</span>
+                <input
+                  type="number"
+                  className="sim-num-input"
+                  step={0.5}
+                  value={sweepStop}
+                  onChange={(e) => setSweepStop(Number(e.target.value))}
+                  aria-label="スイープ終了値"
+                />
+              </label>
+            </>
           )}
 
           <button
@@ -764,6 +1000,7 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
 
         {analysisMode === 'tran' && <TransientPlot sim={sim} />}
         {analysisMode === 'ac' && <BodePlot sim={sim} />}
+        {analysisMode === 'sweep' && <DcSweepPlot sim={sim} />}
       </div>
     </section>
   );

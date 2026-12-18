@@ -1,6 +1,6 @@
 import { Point, SourceWaveform } from '../types';
 
-export type SimAnalysisMode = 'dc' | 'tran' | 'ac';
+export type SimAnalysisMode = 'dc' | 'tran' | 'ac' | 'sweep';
 
 export interface SimDiagnostic {
   severity: 'error' | 'warning' | 'info';
@@ -75,6 +75,45 @@ export type NetlistElement =
       nMinus: number;
       nOut: number;
       gain: number;
+      railHigh?: number;
+      railLow?: number;
+      nVp?: number;
+      nVn?: number;
+      isComparator?: boolean;
+    }
+  | {
+      kind: 'diode';
+      componentId: string;
+      refDes: string;
+      nA: number;
+      nK: number;
+      is: number;
+      n: number;
+      zenerVoltage?: number;
+    }
+  | {
+      kind: 'mosfet';
+      componentId: string;
+      refDes: string;
+      polarity: 'n' | 'p';
+      nG: number;
+      nD: number;
+      nS: number;
+      vth: number;
+      kp: number;
+      lambda: number;
+    }
+  | {
+      kind: 'bjt';
+      componentId: string;
+      refDes: string;
+      polarity: 'npn' | 'pnp';
+      nB: number;
+      nC: number;
+      nE: number;
+      is: number;
+      betaF: number;
+      betaR: number;
     };
 
 export interface ExtractedNetlist {
@@ -145,6 +184,29 @@ export interface AcResult {
   nodeMagDb: Record<number, number[]>;
   /** Phase in degrees (-180..180) keyed by nodeId */
   nodePhaseDeg: Record<number, number[]>;
+  diagnostics: SimDiagnostic[];
+}
+
+export interface DcSweepOptions {
+  /** Component ID of the voltage/current source or source-mode PORT to sweep */
+  sourceId?: string;
+  /** Sweep start value (V or A, default: 0) */
+  startValue?: number;
+  /** Sweep stop value (V or A, default: 5) */
+  stopValue?: number;
+  /** Number of sweep intervals (default: 50 -> 51 points) */
+  steps?: number;
+}
+
+export interface DcSweepResult {
+  ok: boolean;
+  netlist: ExtractedNetlist;
+  sourceId: string;
+  sourceLabel: string;
+  sourceUnit: 'V' | 'A';
+  sweepValues: number[];
+  nodeVoltages: Record<number, number[]>;
+  componentCurrents: Record<string, number[]>;
   diagnostics: SimDiagnostic[];
 }
 

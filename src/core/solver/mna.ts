@@ -1,11 +1,15 @@
 import { SheetDocument } from '../types';
 import { cAbs, cAdd, cArgDeg, Complex, cSub, solveLinearComplex, solveLinearReal } from './linear';
 import { extractNetlist } from './netlist';
+import { evalBjtModel, evalDiodeModel, evalMosfetModel, evalSaturatingOpAmp } from './nonlinear';
 import {
   AcOptions,
   AcResult,
   ComponentDcResult,
   DcResult,
+  DcSweepOptions,
+  DcSweepResult,
+  ExtractedNetlist,
   NetlistElement,
   SimDiagnostic,
   SourceExcitation,
@@ -22,7 +26,6 @@ function evalSourceValue(ex: SourceExcitation, t: number, isInitialDcOp: boolean
     const rad = 2 * Math.PI * ex.frequency * t + (ex.phaseDeg * Math.PI) / 180;
     return ex.dcOffset + ex.amplitude * Math.sin(rad);
   }
-  // pulse
   if (isInitialDcOp) return ex.pulseLow;
   const period = ex.frequency > 0 ? 1 / ex.frequency : 1;
   const phase = ((t % period) + period) % period;
@@ -35,6 +38,20 @@ function allocRealMatrix(n: number): number[][] {
 
 function allocComplexMatrix(n: number): Complex[][] {
   return Array.from({ length: n }, () => Array.from({ length: n }, () => ({ re: 0, im: 0 })));
+}
+
+function addMatReal(A: number[][], rowNode: number, colNode: number, val: number): void {
+  if (rowNode > 0 && colNode > 0) A[rowNode - 1][colNode - 1] += val;
+}
+
+function addMatComplex(A: Complex[][], rowNode: number, colNode: number, val: number): void {
+  if (rowNode > 0 && colNode > 0) {
+    A[rowNode - 1][colNode - 1] = cAdd(A[rowNode - 1][colNode - 1], { re: val, im: 0 });
+  }
+}
+
+function addRhsReal(b: number[], rowNode: number, val: number): void {
+  if (rowNode > 0) b[rowNode - 1] += val;
 }
 
 function stampConductanceReal(A: number[][], n1: number, n2: number, g: number): void {
@@ -56,7 +73,6 @@ function stampAdmittanceComplex(A: Complex[][], n1: number, n2: number, y: Compl
 }
 
 function stampCurrentReal(b: number[], nPos: number, nNeg: number, current: number): void {
-  // Current exits nPos into the circuit and enters nNeg
   if (nPos > 0) b[nPos - 1] += current;
   if (nNeg > 0) b[nNeg - 1] -= current;
 }
@@ -80,7 +96,7 @@ function stampBranchVoltageReal(
   b[branchIdx] += voltage;
 }
 
-function stampOpAmpReal(
+function stampLinearOpAmpReal(
   A: number[][],
   branchIdx: number,
   nPlus: number,
@@ -88,12 +104,10 @@ function stampOpAmpReal(
   nOut: number,
   gain: number,
 ): void {
-  // Branch current enters node nOut
   if (nOut > 0) {
     A[nOut - 1][branchIdx] += 1;
     A[branchIdx][nOut - 1] += 1;
   }
-  // Constraint: V_out - gain * (V_plus - V_minus) = 0
   if (nPlus > 0) A[branchIdx][nPlus - 1] -= gain;
   if (nMinus > 0) A[branchIdx][nMinus - 1] += gain;
 }
@@ -114,8 +128,316 @@ function assignBranches(elements: NetlistElement[], nodeCount: number): BranchIn
   return { totalBranches: idx - nodeCount, elementBranch };
 }
 
+function isNonlinearOpAmp(el: Extract<NetlistElement, { kind: 'opamp' }>): boolean {
+  return (
+    el.isComparator === true ||
+    el.railHigh !== undefined ||
+    el.railLow !== undefined ||
+    el.nVp !== undefined ||
+    el.nVn !== undefined
+  );
+}
+
+function hasNonlinearElements(elements: NetlistElement[]): boolean {
+  return elements.some(
+    (el) =>
+      el.kind === 'diode' ||
+      el.kind === 'mosfet' ||
+      el.kind === 'bjt' ||
+      (el.kind === 'opamp' && isNonlinearOpAmp(el)),
+  );
+}
+
+function resolveOpAmpRails(
+  el: Extract<NetlistElement, { kind: 'opamp' }>,
+  vOf: (nid: number) => number,
+): { railLow: number; railHigh: number } {
+  const railHigh = el.railHigh ?? (el.nVp !== undefined ? vOf(el.nVp) : 15);
+  const railLow = el.railLow ?? (el.nVn !== undefined ? vOf(el.nVn) : el.isComparator ? 0 : -15);
+  return { railLow, railHigh };
+}
+
 /**
- * Solve the DC operating point of a linear schematic using Modified Nodal Analysis (MNA).
+ * Stamp nonlinear device linearized companion models at operating point `x` into (A, b).
+ */
+function stampNonlinearReal(
+  elements: NetlistElement[],
+  elementBranch: Map<NetlistElement, number>,
+  x: number[],
+  A: number[][],
+  b: number[],
+): void {
+  const vOf = (nid: number) => (nid > 0 ? x[nid - 1] : 0);
+
+  for (const el of elements) {
+    if (el.kind === 'diode') {
+      const vD = vOf(el.nA) - vOf(el.nK);
+      const { iD, gD } = evalDiodeModel(vD, el.is, el.n, el.zenerVoltage);
+      const iEq = iD - gD * vD;
+      stampConductanceReal(A, el.nA, el.nK, gD);
+      // Current iD leaves nA and enters nK -> companion current source from nA to nK (nPos=nK, nNeg=nA)
+      stampCurrentReal(b, el.nK, el.nA, iEq);
+    } else if (el.kind === 'mosfet') {
+      const vG = vOf(el.nG);
+      const vD = vOf(el.nD);
+      const vS = vOf(el.nS);
+      const m = evalMosfetModel(el.polarity, vG, vD, vS, el.vth, el.kp, el.lambda);
+      // KCL at nD: +iDS = 0; KCL at nS: -iDS = 0
+      addMatReal(A, el.nD, el.nG, m.gm);
+      addMatReal(A, el.nD, el.nD, m.gds);
+      addMatReal(A, el.nD, el.nS, m.gs);
+      addMatReal(A, el.nS, el.nG, -m.gm);
+      addMatReal(A, el.nS, el.nD, -m.gds);
+      addMatReal(A, el.nS, el.nS, -m.gs);
+      const iLin = m.gm * vG + m.gds * vD + m.gs * vS;
+      const iEq = m.iDS - iLin;
+      addRhsReal(b, el.nD, -iEq);
+      addRhsReal(b, el.nS, iEq);
+    } else if (el.kind === 'bjt') {
+      const vB = vOf(el.nB);
+      const vC = vOf(el.nC);
+      const vE = vOf(el.nE);
+      const q = evalBjtModel(el.polarity, vB, vC, vE, el.is, el.betaF, el.betaR);
+      addMatReal(A, el.nB, el.nB, q.gBB);
+      addMatReal(A, el.nB, el.nC, q.gBC);
+      addMatReal(A, el.nB, el.nE, q.gBE);
+      addMatReal(A, el.nC, el.nB, q.gCB);
+      addMatReal(A, el.nC, el.nC, q.gCC);
+      addMatReal(A, el.nC, el.nE, q.gCE);
+      addMatReal(A, el.nE, el.nB, q.gEB);
+      addMatReal(A, el.nE, el.nC, q.gEC);
+      addMatReal(A, el.nE, el.nE, q.gEE);
+
+      const iBLin = q.gBB * vB + q.gBC * vC + q.gBE * vE;
+      const iCLin = q.gCB * vB + q.gCC * vC + q.gCE * vE;
+      const iELin = q.gEB * vB + q.gEC * vC + q.gEE * vE;
+      addRhsReal(b, el.nB, -(q.iB - iBLin));
+      addRhsReal(b, el.nC, -(q.iC - iCLin));
+      addRhsReal(b, el.nE, -(q.iE - iELin));
+    } else if (el.kind === 'opamp' && isNonlinearOpAmp(el)) {
+      const bi = elementBranch.get(el)!;
+      const vDiff = vOf(el.nPlus) - vOf(el.nMinus);
+      const { railLow, railHigh } = resolveOpAmpRails(el, vOf);
+      const sat = evalSaturatingOpAmp(vDiff, el.gain, railLow, railHigh);
+      // Branch current enters nOut; V_out - gainEff * (V_plus - V_minus) = vOut0 - gainEff * vDiff0
+      if (el.nOut > 0) {
+        A[el.nOut - 1][bi] += 1;
+        A[bi][el.nOut - 1] += 1;
+      }
+      if (el.nPlus > 0) A[bi][el.nPlus - 1] -= sat.gainEff;
+      if (el.nMinus > 0) A[bi][el.nMinus - 1] += sat.gainEff;
+      b[bi] += sat.vOut - sat.gainEff * vDiff;
+    }
+  }
+}
+
+interface NewtonSolveResult {
+  sol: number[] | null;
+  converged: boolean;
+}
+
+/**
+ * Solve a general (linear or nonlinear) MNA step via damped Newton-Raphson with Gmin stepping fallback.
+ */
+function solveMnaNewton(
+  netlist: ExtractedNetlist,
+  elementBranch: Map<NetlistElement, number>,
+  dim: number,
+  stampLinearPart: (A: number[][], b: number[], gmin: number) => void,
+  initialGuess?: number[],
+): NewtonSolveResult {
+  const nonlinear = hasNonlinearElements(netlist.elements);
+  if (!nonlinear) {
+    const A = allocRealMatrix(dim);
+    const b = Array.from({ length: dim }, () => 0);
+    stampLinearPart(A, b, G_MIN);
+    const sol = solveLinearReal(A, b);
+    return { sol, converged: sol !== null };
+  }
+
+  const N = netlist.nodeCount;
+  const runNewtonWithGmin = (
+    startX: number[],
+    gmin: number,
+    maxIter: number,
+  ): NewtonSolveResult => {
+    const x = [...startX];
+    for (let iter = 0; iter < maxIter; iter++) {
+      const A = allocRealMatrix(dim);
+      const b = Array.from({ length: dim }, () => 0);
+      stampLinearPart(A, b, gmin);
+      stampNonlinearReal(netlist.elements, elementBranch, x, A, b);
+
+      const nextX = solveLinearReal(A, b);
+      if (!nextX) return { sol: null, converged: false };
+
+      let maxNodeDelta = 0;
+      for (let i = 0; i < N; i++) {
+        const d = Math.abs(nextX[i] - x[i]);
+        if (d > maxNodeDelta) maxNodeDelta = d;
+      }
+
+      // Limit per-iteration voltage jump on exponential junctions to guarantee smooth convergence
+      const stepLimit = 0.65;
+      const damp = maxNodeDelta > stepLimit ? stepLimit / maxNodeDelta : 1;
+      for (let i = 0; i < dim; i++) {
+        x[i] = x[i] + damp * (nextX[i] - x[i]);
+      }
+
+      if (maxNodeDelta < 1e-6 && damp === 1) {
+        return { sol: x, converged: true };
+      }
+    }
+    return { sol: x, converged: false };
+  };
+
+  const x0 = initialGuess ? [...initialGuess] : Array.from({ length: dim }, () => 0);
+  const direct = runNewtonWithGmin(x0, G_MIN, 70);
+  if (direct.converged && direct.sol) return direct;
+
+  // Fallback: Gmin stepping (homotopy from 1e-3 down to 1e-12)
+  let cur = [...x0];
+  for (const gStep of [1e-3, 1e-5, 1e-7, 1e-9, G_MIN]) {
+    const stage = runNewtonWithGmin(cur, gStep, 50);
+    if (!stage.sol) return { sol: null, converged: false };
+    cur = stage.sol;
+    if (gStep === G_MIN && stage.converged) return stage;
+  }
+  return { sol: cur, converged: true };
+}
+
+function computeComponentDcResults(
+  netlist: ExtractedNetlist,
+  elementBranch: Map<NetlistElement, number>,
+  sol: number[],
+  nodeVoltages: Record<number, number>,
+  sourceOverride?: { componentId: string; value: number },
+): Record<string, ComponentDcResult> {
+  const vOf = (nid: number) => nodeVoltages[nid] ?? 0;
+  const componentResults: Record<string, ComponentDcResult> = {};
+
+  for (const el of netlist.elements) {
+    let voltage = 0;
+    let current = 0;
+    switch (el.kind) {
+      case 'resistor':
+        voltage = vOf(el.n1) - vOf(el.n2);
+        current = voltage / el.resistance;
+        break;
+      case 'capacitor':
+        voltage = vOf(el.n1) - vOf(el.n2);
+        current = 0;
+        break;
+      case 'inductor':
+        voltage = vOf(el.n1) - vOf(el.n2);
+        current = sol[elementBranch.get(el)!];
+        break;
+      case 'vsource':
+        voltage = vOf(el.nPos) - vOf(el.nNeg);
+        current = sol[elementBranch.get(el)!];
+        break;
+      case 'isource':
+        voltage = vOf(el.nPos) - vOf(el.nNeg);
+        current =
+          sourceOverride && sourceOverride.componentId === el.componentId
+            ? sourceOverride.value
+            : evalSourceValue(el.excitation, 0, true);
+        break;
+      case 'opamp':
+        voltage = vOf(el.nOut);
+        current = sol[elementBranch.get(el)!];
+        break;
+      case 'diode': {
+        voltage = vOf(el.nA) - vOf(el.nK);
+        current = evalDiodeModel(voltage, el.is, el.n, el.zenerVoltage).iD;
+        break;
+      }
+      case 'mosfet': {
+        const vG = vOf(el.nG);
+        const vD = vOf(el.nD);
+        const vS = vOf(el.nS);
+        voltage = vD - vS;
+        current = evalMosfetModel(el.polarity, vG, vD, vS, el.vth, el.kp, el.lambda).iDS;
+        break;
+      }
+      case 'bjt': {
+        const vB = vOf(el.nB);
+        const vC = vOf(el.nC);
+        const vE = vOf(el.nE);
+        voltage = vC - vE;
+        current = evalBjtModel(el.polarity, vB, vC, vE, el.is, el.betaF, el.betaR).iC;
+        break;
+      }
+    }
+    componentResults[el.componentId] = {
+      componentId: el.componentId,
+      refDes: el.refDes,
+      voltage,
+      current,
+      power: voltage * current,
+    };
+  }
+  return componentResults;
+}
+
+function solveDcRaw(
+  netlist: ExtractedNetlist,
+  sourceOverride?: { componentId: string; value: number },
+  initialGuess?: number[],
+): { sol: number[] | null; elementBranch: Map<NetlistElement, number>; converged: boolean } {
+  const N = netlist.nodeCount;
+  const { totalBranches, elementBranch } = assignBranches(netlist.elements, N);
+  const dim = N + totalBranches;
+
+  const stampLinear = (A: number[][], b: number[], gmin: number) => {
+    for (let i = 0; i < N; i++) A[i][i] += gmin;
+    for (const el of netlist.elements) {
+      switch (el.kind) {
+        case 'resistor':
+          stampConductanceReal(A, el.n1, el.n2, 1 / el.resistance);
+          break;
+        case 'capacitor':
+          stampConductanceReal(A, el.n1, el.n2, gmin);
+          break;
+        case 'inductor': {
+          const bi = elementBranch.get(el)!;
+          stampBranchVoltageReal(A, b, bi, el.n1, el.n2, 0);
+          break;
+        }
+        case 'vsource': {
+          const bi = elementBranch.get(el)!;
+          const v =
+            sourceOverride && sourceOverride.componentId === el.componentId
+              ? sourceOverride.value
+              : evalSourceValue(el.excitation, 0, true);
+          stampBranchVoltageReal(A, b, bi, el.nPos, el.nNeg, v);
+          break;
+        }
+        case 'isource': {
+          const cur =
+            sourceOverride && sourceOverride.componentId === el.componentId
+              ? sourceOverride.value
+              : evalSourceValue(el.excitation, 0, true);
+          stampCurrentReal(b, el.nPos, el.nNeg, cur);
+          break;
+        }
+        case 'opamp': {
+          if (!isNonlinearOpAmp(el)) {
+            const bi = elementBranch.get(el)!;
+            stampLinearOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
+          }
+          break;
+        }
+      }
+    }
+  };
+
+  const res = solveMnaNewton(netlist, elementBranch, dim, stampLinear, initialGuess);
+  return { sol: res.sol, elementBranch, converged: res.converged };
+}
+
+/**
+ * Solve the DC operating point of a linear or nonlinear schematic using MNA + Newton-Raphson.
  */
 export function solveDcOperatingPoint(sheet: SheetDocument): DcResult {
   const netlist = extractNetlist(sheet);
@@ -132,57 +454,12 @@ export function solveDcOperatingPoint(sheet: SheetDocument): DcResult {
     };
   }
 
-  const N = netlist.nodeCount;
-  const { totalBranches, elementBranch } = assignBranches(netlist.elements, N);
-  const dim = N + totalBranches;
-  const A = allocRealMatrix(dim);
-  const b = Array.from({ length: dim }, () => 0);
-
-  // Tiny Gmin to prevent singular matrices on floating nodes
-  for (let i = 0; i < N; i++) {
-    A[i][i] += G_MIN;
-  }
-
-  for (const el of netlist.elements) {
-    switch (el.kind) {
-      case 'resistor':
-        stampConductanceReal(A, el.n1, el.n2, 1 / el.resistance);
-        break;
-      case 'capacitor':
-        // Open circuit in DC
-        stampConductanceReal(A, el.n1, el.n2, G_MIN);
-        break;
-      case 'inductor': {
-        // Short circuit (0V source) in DC
-        const bi = elementBranch.get(el)!;
-        stampBranchVoltageReal(A, b, bi, el.n1, el.n2, 0);
-        break;
-      }
-      case 'vsource': {
-        const bi = elementBranch.get(el)!;
-        const v = evalSourceValue(el.excitation, 0, true);
-        stampBranchVoltageReal(A, b, bi, el.nPos, el.nNeg, v);
-        break;
-      }
-      case 'isource': {
-        const cur = evalSourceValue(el.excitation, 0, true);
-        stampCurrentReal(b, el.nPos, el.nNeg, cur);
-        break;
-      }
-      case 'opamp': {
-        const bi = elementBranch.get(el)!;
-        stampOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
-        break;
-      }
-    }
-  }
-
-  const sol = solveLinearReal(A, b);
+  const { sol, elementBranch } = solveDcRaw(netlist);
   if (!sol) {
     diagnostics.push({
       severity: 'error',
       message:
-        '回路方程式が特異行列になりました（電圧源の短絡・インダクタループ・未接続ノードを確認してください）。',
+        '回路方程式が収束しませんでした（電圧源の短絡・インダクタループ・未接続ノードを確認してください）。',
     });
     return {
       ok: false,
@@ -195,46 +472,14 @@ export function solveDcOperatingPoint(sheet: SheetDocument): DcResult {
   }
 
   const nodeVoltages: Record<number, number> = { 0: 0 };
-  for (let i = 1; i <= N; i++) {
+  for (let i = 1; i <= netlist.nodeCount; i++) {
     nodeVoltages[i] = sol[i - 1];
   }
-
   const wireVoltages: Record<string, number> = {};
   for (const [wireId, nid] of netlist.wireToNode.entries()) {
     wireVoltages[wireId] = nodeVoltages[nid] ?? 0;
   }
-
-  const componentResults: Record<string, ComponentDcResult> = {};
-  for (const el of netlist.elements) {
-    let voltage = 0;
-    let current = 0;
-    if (el.kind === 'resistor') {
-      voltage = (nodeVoltages[el.n1] ?? 0) - (nodeVoltages[el.n2] ?? 0);
-      current = voltage / el.resistance;
-    } else if (el.kind === 'capacitor') {
-      voltage = (nodeVoltages[el.n1] ?? 0) - (nodeVoltages[el.n2] ?? 0);
-      current = 0;
-    } else if (el.kind === 'inductor') {
-      voltage = (nodeVoltages[el.n1] ?? 0) - (nodeVoltages[el.n2] ?? 0);
-      current = sol[elementBranch.get(el)!];
-    } else if (el.kind === 'vsource') {
-      voltage = (nodeVoltages[el.nPos] ?? 0) - (nodeVoltages[el.nNeg] ?? 0);
-      current = sol[elementBranch.get(el)!];
-    } else if (el.kind === 'isource') {
-      voltage = (nodeVoltages[el.nPos] ?? 0) - (nodeVoltages[el.nNeg] ?? 0);
-      current = evalSourceValue(el.excitation, 0, true);
-    } else if (el.kind === 'opamp') {
-      voltage = nodeVoltages[el.nOut] ?? 0;
-      current = sol[elementBranch.get(el)!];
-    }
-    componentResults[el.componentId] = {
-      componentId: el.componentId,
-      refDes: el.refDes,
-      voltage,
-      current,
-      power: voltage * current,
-    };
-  }
+  const componentResults = computeComponentDcResults(netlist, elementBranch, sol, nodeVoltages);
 
   return {
     ok: true,
@@ -247,7 +492,110 @@ export function solveDcOperatingPoint(sheet: SheetDocument): DcResult {
 }
 
 /**
- * Solve AC small-signal frequency response (Bode magnitude in dB and phase in degrees).
+ * Sweep a voltage/current source or source-mode PORT across a DC range and compute VTC / I-V curves.
+ */
+export function solveDcSweep(sheet: SheetDocument, options: DcSweepOptions = {}): DcSweepResult {
+  const netlist = extractNetlist(sheet);
+  const diagnostics: SimDiagnostic[] = [...netlist.diagnostics];
+
+  const sweepableSources = netlist.elements.filter(
+    (el): el is Extract<NetlistElement, { kind: 'vsource' | 'isource' }> =>
+      (el.kind === 'vsource' && !el.isAmmeter) || el.kind === 'isource',
+  );
+  const target =
+    (options.sourceId
+      ? sweepableSources.find((el) => el.componentId === options.sourceId)
+      : undefined) ?? sweepableSources[0];
+
+  if (!netlist.hasGround || !target) {
+    if (!target) {
+      diagnostics.push({
+        severity: 'error',
+        message: 'DC スイープ対象の電源（または仮想入力源モードの PORT）が見つかりません。',
+      });
+    }
+    return {
+      ok: false,
+      netlist,
+      sourceId: options.sourceId ?? '',
+      sourceLabel: '',
+      sourceUnit: 'V',
+      sweepValues: [],
+      nodeVoltages: {},
+      componentCurrents: {},
+      diagnostics,
+    };
+  }
+
+  const startValue = options.startValue ?? 0;
+  const stopValue = options.stopValue ?? 5;
+  const steps = Math.max(2, Math.min(400, Math.round(options.steps ?? 50)));
+
+  const sweepValues: number[] = [];
+  const nodeVoltages: Record<number, number[]> = { 0: [] };
+  for (let nid = 1; nid <= netlist.nodeCount; nid++) nodeVoltages[nid] = [];
+  const componentCurrents: Record<string, number[]> = {};
+  for (const el of netlist.elements) componentCurrents[el.componentId] = [];
+
+  let prevSol: number[] | undefined;
+
+  for (let i = 0; i <= steps; i++) {
+    const val = startValue + ((stopValue - startValue) * i) / steps;
+    const { sol, elementBranch } = solveDcRaw(
+      netlist,
+      { componentId: target.componentId, value: val },
+      prevSol,
+    );
+    if (!sol) {
+      diagnostics.push({
+        severity: 'error',
+        message: `スイープ値 ${val.toFixed(3)} で収束しませんでした。`,
+      });
+      return {
+        ok: false,
+        netlist,
+        sourceId: target.componentId,
+        sourceLabel: target.refDes,
+        sourceUnit: target.kind === 'isource' ? 'A' : 'V',
+        sweepValues,
+        nodeVoltages,
+        componentCurrents,
+        diagnostics,
+      };
+    }
+
+    prevSol = sol;
+    sweepValues.push(val);
+    const nv: Record<number, number> = { 0: 0 };
+    nodeVoltages[0].push(0);
+    for (let nid = 1; nid <= netlist.nodeCount; nid++) {
+      nv[nid] = sol[nid - 1];
+      nodeVoltages[nid].push(sol[nid - 1]);
+    }
+    const compRes = computeComponentDcResults(netlist, elementBranch, sol, nv, {
+      componentId: target.componentId,
+      value: val,
+    });
+    for (const el of netlist.elements) {
+      componentCurrents[el.componentId].push(compRes[el.componentId]?.current ?? 0);
+    }
+  }
+
+  return {
+    ok: true,
+    netlist,
+    sourceId: target.componentId,
+    sourceLabel: target.refDes,
+    sourceUnit: target.kind === 'isource' ? 'A' : 'V',
+    sweepValues,
+    nodeVoltages,
+    componentCurrents,
+    diagnostics,
+  };
+}
+
+/**
+ * Solve AC small-signal frequency response (linearizing nonlinear semiconductors at the DC operating point).
  */
 export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): AcResult {
   const netlist = extractNetlist(sheet);
@@ -268,7 +616,22 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
     };
   }
 
-  // Build sorted log-spaced frequency list + any requested exact frequencies
+  // If nonlinear elements exist, solve the DC operating point first so we can linearize them!
+  let dcSol: number[] | null = null;
+  if (hasNonlinearElements(netlist.elements)) {
+    const dcOp = solveDcRaw(netlist);
+    if (!dcOp.sol) {
+      diagnostics.push({
+        severity: 'error',
+        message: 'AC 小信号解析の前提となる DC 動作点が収束しませんでした。',
+      });
+      return { ok: false, netlist, frequencies: [], nodeMagDb: {}, nodePhaseDeg: {}, diagnostics };
+    }
+    dcSol = dcOp.sol;
+  }
+  const dcV = (nid: number) => (nid > 0 && dcSol ? dcSol[nid - 1] : 0);
+
+  // Build sorted log-spaced frequency list + extra exact frequencies
   const decades = Math.log10(stopHz / startHz);
   const totalPts = Math.max(2, Math.round(decades * pointsPerDecade));
   const freqList: number[] = [];
@@ -281,7 +644,6 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
     }
   }
   freqList.sort((a, b) => a - b);
-  // Deduplicate near-identical frequencies
   const frequencies: number[] = [];
   for (const f of freqList) {
     if (frequencies.length === 0 || Math.abs(f - frequencies[frequencies.length - 1]) > f * 1e-9) {
@@ -289,7 +651,6 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
     }
   }
 
-  // Check if at least one source has AC excitation > 0; if none, auto-excite the first non-VCC/non-ammeter source
   let hasExplicitAc = false;
   for (const el of netlist.elements) {
     if (
@@ -349,7 +710,6 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
           stampAdmittanceComplex(A, el.n1, el.n2, { re: 0, im: omega * el.capacitance });
           break;
         case 'inductor': {
-          // V_n1 - V_n2 - j*omega*L * I_L = 0
           const bi = elementBranch.get(el)!;
           if (el.n1 > 0) {
             A[el.n1 - 1][bi] = cAdd(A[el.n1 - 1][bi], { re: 1, im: 0 });
@@ -387,14 +747,67 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
         }
         case 'opamp': {
           const bi = elementBranch.get(el)!;
+          let gEff = el.gain;
+          if (isNonlinearOpAmp(el)) {
+            const { railLow, railHigh } = resolveOpAmpRails(el, dcV);
+            gEff = evalSaturatingOpAmp(
+              dcV(el.nPlus) - dcV(el.nMinus),
+              el.gain,
+              railLow,
+              railHigh,
+            ).gainEff;
+          }
           if (el.nOut > 0) {
             A[el.nOut - 1][bi] = cAdd(A[el.nOut - 1][bi], { re: 1, im: 0 });
             A[bi][el.nOut - 1] = cAdd(A[bi][el.nOut - 1], { re: 1, im: 0 });
           }
-          if (el.nPlus > 0) A[bi][el.nPlus - 1] = cSub(A[bi][el.nPlus - 1], { re: el.gain, im: 0 });
-          if (el.nMinus > 0) {
-            A[bi][el.nMinus - 1] = cAdd(A[bi][el.nMinus - 1], { re: el.gain, im: 0 });
-          }
+          if (el.nPlus > 0) A[bi][el.nPlus - 1] = cSub(A[bi][el.nPlus - 1], { re: gEff, im: 0 });
+          if (el.nMinus > 0) A[bi][el.nMinus - 1] = cAdd(A[bi][el.nMinus - 1], { re: gEff, im: 0 });
+          break;
+        }
+        case 'diode': {
+          const vD = dcV(el.nA) - dcV(el.nK);
+          const { gD } = evalDiodeModel(vD, el.is, el.n, el.zenerVoltage);
+          stampAdmittanceComplex(A, el.nA, el.nK, { re: gD, im: 0 });
+          break;
+        }
+        case 'mosfet': {
+          const m = evalMosfetModel(
+            el.polarity,
+            dcV(el.nG),
+            dcV(el.nD),
+            dcV(el.nS),
+            el.vth,
+            el.kp,
+            el.lambda,
+          );
+          addMatComplex(A, el.nD, el.nG, m.gm);
+          addMatComplex(A, el.nD, el.nD, m.gds);
+          addMatComplex(A, el.nD, el.nS, m.gs);
+          addMatComplex(A, el.nS, el.nG, -m.gm);
+          addMatComplex(A, el.nS, el.nD, -m.gds);
+          addMatComplex(A, el.nS, el.nS, -m.gs);
+          break;
+        }
+        case 'bjt': {
+          const q = evalBjtModel(
+            el.polarity,
+            dcV(el.nB),
+            dcV(el.nC),
+            dcV(el.nE),
+            el.is,
+            el.betaF,
+            el.betaR,
+          );
+          addMatComplex(A, el.nB, el.nB, q.gBB);
+          addMatComplex(A, el.nB, el.nC, q.gBC);
+          addMatComplex(A, el.nB, el.nE, q.gBE);
+          addMatComplex(A, el.nC, el.nB, q.gCB);
+          addMatComplex(A, el.nC, el.nC, q.gCC);
+          addMatComplex(A, el.nC, el.nE, q.gCE);
+          addMatComplex(A, el.nE, el.nB, q.gEB);
+          addMatComplex(A, el.nE, el.nC, q.gEC);
+          addMatComplex(A, el.nE, el.nE, q.gEE);
           break;
         }
       }
@@ -435,9 +848,7 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
 }
 
 /**
- * Solve time-domain transient analysis using DC operating point initialization at t=0,
- * Backward Euler on step 1 (to prevent trapezoidal ringing on step edges), and
- * Trapezoidal integration for subsequent steps.
+ * Solve time-domain transient analysis (supports both linear and nonlinear circuits via Newton-Raphson).
  */
 export function solveTransientAnalysis(
   sheet: SheetDocument,
@@ -477,7 +888,10 @@ export function solveTransientAnalysis(
     componentCurrents[el.componentId] = [dc0.componentResults[el.componentId]?.current ?? 0];
   }
 
-  // Reactive state tracked across timesteps
+  // Initial Newton guess from DC operating point
+  let prevSol: number[] = Array.from({ length: dim }, () => 0);
+  for (let nid = 1; nid <= N; nid++) prevSol[nid - 1] = dc0.nodeVoltages[nid] ?? 0;
+
   const capPrevV = new Map<NetlistElement, number>();
   const capPrevI = new Map<NetlistElement, number>();
   const indPrevI = new Map<NetlistElement, number>();
@@ -496,72 +910,75 @@ export function solveTransientAnalysis(
   for (let step = 1; step <= steps; step++) {
     const t = step * dt;
     const useBackwardEuler = step === 1;
-    const A = allocRealMatrix(dim);
-    const b = Array.from({ length: dim }, () => 0);
-
-    for (let i = 0; i < N; i++) {
-      A[i][i] += G_MIN;
-    }
-
     const capGeq = new Map<NetlistElement, number>();
     const capIeq = new Map<NetlistElement, number>();
 
     for (const el of netlist.elements) {
-      switch (el.kind) {
-        case 'resistor':
-          stampConductanceReal(A, el.n1, el.n2, 1 / el.resistance);
-          break;
-        case 'capacitor': {
-          const vPrev = capPrevV.get(el) ?? 0;
-          const iPrev = capPrevI.get(el) ?? 0;
-          const geq = useBackwardEuler ? el.capacitance / dt : (2 * el.capacitance) / dt;
-          const ieq = useBackwardEuler ? geq * vPrev : geq * vPrev + iPrev;
-          capGeq.set(el, geq);
-          capIeq.set(el, ieq);
-          stampConductanceReal(A, el.n1, el.n2, geq);
-          // Companion current source injects ieq into n1 and extracts from n2
-          stampCurrentReal(b, el.n1, el.n2, ieq);
-          break;
-        }
-        case 'inductor': {
-          const bi = elementBranch.get(el)!;
-          const iPrev = indPrevI.get(el) ?? 0;
-          const vPrev = indPrevV.get(el) ?? 0;
-          const req = useBackwardEuler ? el.inductance / dt : (2 * el.inductance) / dt;
-          const veq = useBackwardEuler ? req * iPrev : req * iPrev + vPrev;
-          // V_n1 - V_n2 - req * I_L = -veq
-          if (el.n1 > 0) {
-            A[el.n1 - 1][bi] += 1;
-            A[bi][el.n1 - 1] += 1;
-          }
-          if (el.n2 > 0) {
-            A[el.n2 - 1][bi] -= 1;
-            A[bi][el.n2 - 1] -= 1;
-          }
-          A[bi][bi] -= req;
-          b[bi] -= veq;
-          break;
-        }
-        case 'vsource': {
-          const bi = elementBranch.get(el)!;
-          const v = evalSourceValue(el.excitation, t, false);
-          stampBranchVoltageReal(A, b, bi, el.nPos, el.nNeg, v);
-          break;
-        }
-        case 'isource': {
-          const cur = evalSourceValue(el.excitation, t, false);
-          stampCurrentReal(b, el.nPos, el.nNeg, cur);
-          break;
-        }
-        case 'opamp': {
-          const bi = elementBranch.get(el)!;
-          stampOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
-          break;
-        }
+      if (el.kind === 'capacitor') {
+        const vPrev = capPrevV.get(el) ?? 0;
+        const iPrev = capPrevI.get(el) ?? 0;
+        const geq = useBackwardEuler ? el.capacitance / dt : (2 * el.capacitance) / dt;
+        const ieq = useBackwardEuler ? geq * vPrev : geq * vPrev + iPrev;
+        capGeq.set(el, geq);
+        capIeq.set(el, ieq);
       }
     }
 
-    const sol = solveLinearReal(A, b);
+    const stampLinear = (A: number[][], b: number[], gmin: number) => {
+      for (let i = 0; i < N; i++) A[i][i] += gmin;
+      for (const el of netlist.elements) {
+        switch (el.kind) {
+          case 'resistor':
+            stampConductanceReal(A, el.n1, el.n2, 1 / el.resistance);
+            break;
+          case 'capacitor': {
+            const geq = capGeq.get(el) ?? 0;
+            const ieq = capIeq.get(el) ?? 0;
+            stampConductanceReal(A, el.n1, el.n2, geq);
+            stampCurrentReal(b, el.n1, el.n2, ieq);
+            break;
+          }
+          case 'inductor': {
+            const bi = elementBranch.get(el)!;
+            const iPrev = indPrevI.get(el) ?? 0;
+            const vPrev = indPrevV.get(el) ?? 0;
+            const req = useBackwardEuler ? el.inductance / dt : (2 * el.inductance) / dt;
+            const veq = useBackwardEuler ? req * iPrev : req * iPrev + vPrev;
+            if (el.n1 > 0) {
+              A[el.n1 - 1][bi] += 1;
+              A[bi][el.n1 - 1] += 1;
+            }
+            if (el.n2 > 0) {
+              A[el.n2 - 1][bi] -= 1;
+              A[bi][el.n2 - 1] -= 1;
+            }
+            A[bi][bi] -= req;
+            b[bi] -= veq;
+            break;
+          }
+          case 'vsource': {
+            const bi = elementBranch.get(el)!;
+            const v = evalSourceValue(el.excitation, t, false);
+            stampBranchVoltageReal(A, b, bi, el.nPos, el.nNeg, v);
+            break;
+          }
+          case 'isource': {
+            const cur = evalSourceValue(el.excitation, t, false);
+            stampCurrentReal(b, el.nPos, el.nNeg, cur);
+            break;
+          }
+          case 'opamp': {
+            if (!isNonlinearOpAmp(el)) {
+              const bi = elementBranch.get(el)!;
+              stampLinearOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
+            }
+            break;
+          }
+        }
+      }
+    };
+
+    const { sol } = solveMnaNewton(netlist, elementBranch, dim, stampLinear, prevSol);
     if (!sol) {
       diagnostics.push({
         severity: 'error',
@@ -577,6 +994,7 @@ export function solveTransientAnalysis(
       };
     }
 
+    prevSol = sol;
     times.push(t);
     nodeVoltages[0].push(0);
     const vNow = (nid: number) => (nid > 0 ? sol[nid - 1] : 0);
@@ -603,6 +1021,28 @@ export function solveTransientAnalysis(
         cur = sol[elementBranch.get(el)!];
       } else if (el.kind === 'isource') {
         cur = evalSourceValue(el.excitation, t, false);
+      } else if (el.kind === 'diode') {
+        cur = evalDiodeModel(vNow(el.nA) - vNow(el.nK), el.is, el.n, el.zenerVoltage).iD;
+      } else if (el.kind === 'mosfet') {
+        cur = evalMosfetModel(
+          el.polarity,
+          vNow(el.nG),
+          vNow(el.nD),
+          vNow(el.nS),
+          el.vth,
+          el.kp,
+          el.lambda,
+        ).iDS;
+      } else if (el.kind === 'bjt') {
+        cur = evalBjtModel(
+          el.polarity,
+          vNow(el.nB),
+          vNow(el.nC),
+          vNow(el.nE),
+          el.is,
+          el.betaF,
+          el.betaR,
+        ).iC;
       }
       componentCurrents[el.componentId].push(cur);
     }
