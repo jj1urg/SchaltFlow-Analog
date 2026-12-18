@@ -1,4 +1,15 @@
 import { SheetDocument } from '../types';
+import {
+  CtrlTfState,
+  CtrlTfStepCoeffs,
+  evalLogicGateModel,
+  evalSaturationModel,
+  evalTransferFunctionAc,
+  evalTransferFunctionDcGain,
+  initCtrlTfState,
+  prepareCtrlTfStep,
+  stampComplexGainBranch,
+} from './control';
 import { cAbs, cAdd, cArgDeg, Complex, cSub, solveLinearComplex, solveLinearReal } from './linear';
 import { extractNetlist } from './netlist';
 import { evalBjtModel, evalDiodeModel, evalMosfetModel, evalSaturatingOpAmp } from './nonlinear';
@@ -121,7 +132,14 @@ function assignBranches(elements: NetlistElement[], nodeCount: number): BranchIn
   const elementBranch = new Map<NetlistElement, number>();
   let idx = nodeCount;
   for (const el of elements) {
-    if (el.kind === 'vsource' || el.kind === 'inductor' || el.kind === 'opamp') {
+    if (
+      el.kind === 'vsource' ||
+      el.kind === 'inductor' ||
+      el.kind === 'opamp' ||
+      el.kind === 'ctrl_sum' ||
+      el.kind === 'ctrl_tf' ||
+      el.kind === 'ctrl_sat'
+    ) {
       elementBranch.set(el, idx++);
     }
   }
@@ -144,6 +162,8 @@ function hasNonlinearElements(elements: NetlistElement[]): boolean {
       el.kind === 'diode' ||
       el.kind === 'mosfet' ||
       el.kind === 'bjt' ||
+      el.kind === 'logic_gate' ||
+      el.kind === 'ctrl_sat' ||
       (el.kind === 'opamp' && isNonlinearOpAmp(el)),
   );
 }
@@ -227,6 +247,27 @@ function stampNonlinearReal(
       if (el.nPlus > 0) A[bi][el.nPlus - 1] -= sat.gainEff;
       if (el.nMinus > 0) A[bi][el.nMinus - 1] += sat.gainEff;
       b[bi] += sat.vOut - sat.gainEff * vDiff;
+    } else if (el.kind === 'logic_gate') {
+      const vA = vOf(el.nA);
+      const vB = el.nB !== undefined ? vOf(el.nB) : 0;
+      const lg = evalLogicGateModel(el.op, vA, vB, el.vHigh, el.vLow, el.vTh);
+      const gOut = 1 / el.rOut;
+      addMatReal(A, el.nOut, el.nOut, gOut);
+      addMatReal(A, el.nOut, el.nA, -gOut * lg.dvOut_dvA);
+      if (el.nB !== undefined) {
+        addMatReal(A, el.nOut, el.nB, -gOut * lg.dvOut_dvB);
+      }
+      addRhsReal(b, el.nOut, gOut * (lg.vOut - lg.dvOut_dvA * vA - lg.dvOut_dvB * vB));
+    } else if (el.kind === 'ctrl_sat') {
+      const bi = elementBranch.get(el)!;
+      const vIn = vOf(el.nIn);
+      const sat = evalSaturationModel(vIn, el.satMin, el.satMax);
+      if (el.nOut > 0) {
+        A[el.nOut - 1][bi] += 1;
+        A[bi][el.nOut - 1] += 1;
+      }
+      if (el.nIn > 0) A[bi][el.nIn - 1] -= sat.slope;
+      b[bi] += sat.vOut - sat.slope * vIn;
     }
   }
 }
@@ -368,6 +409,21 @@ function computeComponentDcResults(
         current = evalBjtModel(el.polarity, vB, vC, vE, el.is, el.betaF, el.betaR).iC;
         break;
       }
+      case 'logic_gate': {
+        const vA = vOf(el.nA);
+        const vB = el.nB !== undefined ? vOf(el.nB) : 0;
+        const lg = evalLogicGateModel(el.op, vA, vB, el.vHigh, el.vLow, el.vTh);
+        voltage = vOf(el.nOut);
+        current = (lg.vOut - voltage) / el.rOut;
+        break;
+      }
+      case 'ctrl_sum':
+      case 'ctrl_tf':
+      case 'ctrl_sat': {
+        voltage = vOf(el.nOut);
+        current = sol[elementBranch.get(el)!];
+        break;
+      }
     }
     componentResults[el.componentId] = {
       componentId: el.componentId,
@@ -426,6 +482,27 @@ function solveDcRaw(
             const bi = elementBranch.get(el)!;
             stampLinearOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
           }
+          break;
+        }
+        case 'ctrl_sum': {
+          const bi = elementBranch.get(el)!;
+          if (el.nOut > 0) {
+            A[el.nOut - 1][bi] += 1;
+            A[bi][el.nOut - 1] += 1;
+          }
+          for (const inp of el.inputs) {
+            if (inp.node > 0) A[bi][inp.node - 1] -= inp.sign;
+          }
+          break;
+        }
+        case 'ctrl_tf': {
+          const bi = elementBranch.get(el)!;
+          const dcGain = evalTransferFunctionDcGain(el.tf);
+          if (el.nOut > 0) {
+            A[el.nOut - 1][bi] += 1;
+            A[bi][el.nOut - 1] += 1;
+          }
+          if (el.nIn > 0) A[bi][el.nIn - 1] -= dcGain;
           break;
         }
       }
@@ -810,6 +887,43 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
           addMatComplex(A, el.nE, el.nE, q.gEE);
           break;
         }
+        case 'logic_gate': {
+          const vA = dcV(el.nA);
+          const vB = el.nB !== undefined ? dcV(el.nB) : 0;
+          const lg = evalLogicGateModel(el.op, vA, vB, el.vHigh, el.vLow, el.vTh);
+          const gOut = 1 / el.rOut;
+          addMatComplex(A, el.nOut, el.nOut, gOut);
+          addMatComplex(A, el.nOut, el.nA, -gOut * lg.dvOut_dvA);
+          if (el.nB !== undefined) {
+            addMatComplex(A, el.nOut, el.nB, -gOut * lg.dvOut_dvB);
+          }
+          break;
+        }
+        case 'ctrl_sum': {
+          const bi = elementBranch.get(el)!;
+          if (el.nOut > 0) {
+            A[el.nOut - 1][bi] = cAdd(A[el.nOut - 1][bi], { re: 1, im: 0 });
+            A[bi][el.nOut - 1] = cAdd(A[bi][el.nOut - 1], { re: 1, im: 0 });
+          }
+          for (const inp of el.inputs) {
+            if (inp.node > 0) {
+              A[bi][inp.node - 1] = cSub(A[bi][inp.node - 1], { re: inp.sign, im: 0 });
+            }
+          }
+          break;
+        }
+        case 'ctrl_tf': {
+          const bi = elementBranch.get(el)!;
+          const h = evalTransferFunctionAc(el.tf, omega);
+          stampComplexGainBranch(A, bi, el.nIn, el.nOut, h);
+          break;
+        }
+        case 'ctrl_sat': {
+          const bi = elementBranch.get(el)!;
+          const slope = evalSaturationModel(dcV(el.nIn), el.satMin, el.satMax).slope;
+          stampComplexGainBranch(A, bi, el.nIn, el.nOut, { re: slope, im: 0 });
+          break;
+        }
       }
     }
 
@@ -896,6 +1010,7 @@ export function solveTransientAnalysis(
   const capPrevI = new Map<NetlistElement, number>();
   const indPrevI = new Map<NetlistElement, number>();
   const indPrevV = new Map<NetlistElement, number>();
+  const ctrlTfStates = new Map<NetlistElement, CtrlTfState>();
 
   for (const el of netlist.elements) {
     if (el.kind === 'capacitor') {
@@ -904,6 +1019,11 @@ export function solveTransientAnalysis(
     } else if (el.kind === 'inductor') {
       indPrevI.set(el, dc0.componentResults[el.componentId]?.current ?? 0);
       indPrevV.set(el, 0);
+    } else if (el.kind === 'ctrl_tf') {
+      ctrlTfStates.set(
+        el,
+        initCtrlTfState(el.tf, dc0.nodeVoltages[el.nIn] ?? 0, dc0.nodeVoltages[el.nOut] ?? 0),
+      );
     }
   }
 
@@ -912,6 +1032,7 @@ export function solveTransientAnalysis(
     const useBackwardEuler = step === 1;
     const capGeq = new Map<NetlistElement, number>();
     const capIeq = new Map<NetlistElement, number>();
+    const ctrlTfStepMap = new Map<NetlistElement, CtrlTfStepCoeffs>();
 
     for (const el of netlist.elements) {
       if (el.kind === 'capacitor') {
@@ -921,6 +1042,9 @@ export function solveTransientAnalysis(
         const ieq = useBackwardEuler ? geq * vPrev : geq * vPrev + iPrev;
         capGeq.set(el, geq);
         capIeq.set(el, ieq);
+      } else if (el.kind === 'ctrl_tf') {
+        const st = ctrlTfStates.get(el) ?? { x1: 0, x2: 0, uPrev: 0 };
+        ctrlTfStepMap.set(el, prepareCtrlTfStep(el.tf, st, dt, useBackwardEuler));
       }
     }
 
@@ -972,6 +1096,28 @@ export function solveTransientAnalysis(
               const bi = elementBranch.get(el)!;
               stampLinearOpAmpReal(A, bi, el.nPlus, el.nMinus, el.nOut, el.gain);
             }
+            break;
+          }
+          case 'ctrl_sum': {
+            const bi = elementBranch.get(el)!;
+            if (el.nOut > 0) {
+              A[el.nOut - 1][bi] += 1;
+              A[bi][el.nOut - 1] += 1;
+            }
+            for (const inp of el.inputs) {
+              if (inp.node > 0) A[bi][inp.node - 1] -= inp.sign;
+            }
+            break;
+          }
+          case 'ctrl_tf': {
+            const bi = elementBranch.get(el)!;
+            const coeffs = ctrlTfStepMap.get(el)!;
+            if (el.nOut > 0) {
+              A[el.nOut - 1][bi] += 1;
+              A[bi][el.nOut - 1] += 1;
+            }
+            if (el.nIn > 0) A[bi][el.nIn - 1] -= coeffs.gainU;
+            b[bi] += coeffs.rhsConst;
             break;
           }
         }
@@ -1043,6 +1189,17 @@ export function solveTransientAnalysis(
           el.betaF,
           el.betaR,
         ).iC;
+      } else if (el.kind === 'logic_gate') {
+        const vA = vNow(el.nA);
+        const vB = el.nB !== undefined ? vNow(el.nB) : 0;
+        const lg = evalLogicGateModel(el.op, vA, vB, el.vHigh, el.vLow, el.vTh);
+        cur = (lg.vOut - vNow(el.nOut)) / el.rOut;
+      } else if (el.kind === 'ctrl_tf') {
+        const coeffs = ctrlTfStepMap.get(el);
+        if (coeffs) ctrlTfStates.set(el, coeffs.nextState(vNow(el.nIn)));
+        cur = sol[elementBranch.get(el)!];
+      } else if (el.kind === 'ctrl_sum' || el.kind === 'ctrl_sat') {
+        cur = sol[elementBranch.get(el)!];
       }
       componentCurrents[el.componentId].push(cur);
     }

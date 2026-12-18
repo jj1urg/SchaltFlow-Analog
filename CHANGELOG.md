@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-19 — v0.12-r0.0 アナログ×デジタル混在および制御ブロック線図シミュレーション（Stage 2C）
+
+### 実施内容
+
+- **アナログ×簡易デジタル論理ゲート混在モデル** (`src/core/solver/{control,netlist,mna,types,index}.ts`, `tests/solver_mixed_control.test.ts`):
+  - 全 8 種論理ゲート（`LOGIC_AND`/`OR`/`NOT`/`NAND`/`NOR`/`XOR`/`XNOR`/`BUF`）を滑らかな閾値遷移＋出力インピーダンス付き MNA モデルとして統合し、アナログ RC 遅延や負荷と混在した DC / 過渡 / DC スイープ / AC 解析に対応しました。
+- **制御理論ブロック線図ソルバ（ステップ応答・ボード線図・閉ループ・飽和）** (`src/core/solver/{control,netlist,mna,types,index}.ts`, `tests/solver_mixed_control.test.ts`):
+  - `CTRL_SUM`・`CTRL_GAIN`・`CTRL_INTEGRATOR`・`CTRL_SATURATION`・`CTRL_BLOCK`（0〜2 次有理伝達関数パーサ＆状態空間コンパニオン台形積分・厳密 $H(j\omega)$ ボード線図・積分系 DC 定常偏差 0）を MNA に統合しました。
+  - 制御ブロック線図・論理回路シートでは明示的な `GND` 記号なしでも暗黙基準ノード 0 でそのまま解析できるようにしました。
+- **制御・混在向け UI / インスペクタ / サンプル整備** (`src/components/{InspectorPanel,SimulationDock}.tsx`, `src/store/useAnalogSimulation.ts`, `src/core/{types,samples}.ts`):
+  - 折りたたみ「シミュレーション設定」に論理ゲート（$V_H$/$V_L$/$V_{\text{th}}$/$R_{\text{out}}$）および制御ブロック（ゲイン $K$・分子/分母係数・飽和下限/上限）の編集欄を追加しました。
+  - ドックに制御向け時間・周波数プリセット（`0.5 s`〜`5 s`、`0.1 Hz – 100 Hz`）と制御シート切替時の自動レンジ選択を追加し、サンプル「フィードバック制御系」に PI 制御＋1次プラントの初期モデルをプリセットしました。
+
 ## 2026-12-18 — v0.11-r0.0 半導体非線形 MNA 解析・DC スイープ・小信号 AC 線形化（Stage 2B）
 
 ### 実施内容

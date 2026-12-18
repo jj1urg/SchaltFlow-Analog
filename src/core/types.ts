@@ -236,6 +236,24 @@ export interface ComponentSimParams {
   railHigh?: number;
   /** Output rail low saturation voltage for OPAMP / COMPARATOR (V) */
   railLow?: number;
+  /** Logic gate HIGH output voltage (V, default 5) */
+  logicVHigh?: number;
+  /** Logic gate LOW output voltage (V, default 0) */
+  logicVLow?: number;
+  /** Logic gate input switching threshold (V, default (VHigh+VLow)/2) */
+  logicThreshold?: number;
+  /** Logic gate output impedance (Ohm, default 50) */
+  logicRout?: number;
+  /** Proportional gain K for CTRL_GAIN / CTRL_INTEGRATOR */
+  ctrlGain?: number;
+  /** Transfer function numerator coefficients (descending powers of s, e.g. "2, 8") */
+  ctrlNum?: string;
+  /** Transfer function denominator coefficients (descending powers of s, e.g. "1, 0") */
+  ctrlDen?: string;
+  /** Saturation lower limit for CTRL_SATURATION (default -1) */
+  ctrlSatMin?: number;
+  /** Saturation upper limit for CTRL_SATURATION (default +1) */
+  ctrlSatMax?: number;
 }
 
 export interface ComponentProps {

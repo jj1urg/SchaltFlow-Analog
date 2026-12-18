@@ -15,6 +15,15 @@ export {
   solveDcSweep,
   solveTransientAnalysis,
 } from './mna';
+export {
+  evalLogicGateModel,
+  evalSaturationModel,
+  evalTransferFunctionAc,
+  evalTransferFunctionDcGain,
+  parseCoeffList,
+  parseTransferFunction,
+} from './control';
+export type { LogicGateOp, TransferFunction } from './control';
 export { extractNetlist } from './netlist';
 export { evalBjtModel, evalDiodeModel, evalMosfetModel, evalSaturatingOpAmp } from './nonlinear';
 export type {

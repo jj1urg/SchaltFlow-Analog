@@ -90,6 +90,28 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
 
   const sheetId = activeSheet?.id ?? '';
 
+  // Automatically pick control-friendly time/frequency defaults when switching to a control block sheet
+  useEffect(() => {
+    if (!activeSheet) return;
+    const hasControl = activeSheet.components.some((c) => c.type.startsWith('CTRL_'));
+    const hasFastAnalog = activeSheet.components.some(
+      (c) =>
+        c.type === 'CAPACITOR' ||
+        c.type === 'CAPACITOR_POL' ||
+        c.type === 'INDUCTOR' ||
+        c.type === 'INDUCTOR_CORE',
+    );
+    if (hasControl && !hasFastAnalog) {
+      setStopTime(2);
+      setAcStartHz(0.1);
+      setAcStopHz(100);
+    } else {
+      setStopTime(0.005);
+      setAcStartHz(10);
+      setAcStopHz(1_000_000);
+    }
+  }, [sheetId]);
+
   const dcResult = useMemo<DcResult | null>(() => {
     if (!simActive || !activeSheet) return null;
     return solveDcOperatingPoint(activeSheet);

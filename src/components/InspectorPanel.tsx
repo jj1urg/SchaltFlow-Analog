@@ -978,6 +978,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               const isZener = t === 'ZENER_DIODE';
               const isMosfet = t === 'MOSFET_N' || t === 'MOSFET_P';
               const isBjt = t === 'BJT_NPN' || t === 'BJT_PNP';
+              const isLogicGate = t.startsWith('LOGIC_');
+              const isCtrlGain = t === 'CTRL_GAIN' || t === 'CTRL_INTEGRATOR';
+              const isCtrlBlock = t === 'CTRL_BLOCK';
+              const isCtrlSat = t === 'CTRL_SATURATION';
               const isPassive =
                 t === 'RESISTOR' ||
                 t === 'VARIABLE_RESISTOR' ||
@@ -995,7 +999,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 !isPassive &&
                 !isZener &&
                 !isMosfet &&
-                !isBjt
+                !isBjt &&
+                !isLogicGate &&
+                !isCtrlGain &&
+                !isCtrlBlock &&
+                !isCtrlSat
               ) {
                 return null;
               }
@@ -1326,6 +1334,143 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             patchSim({ bjtBeta: Math.max(5, Number(e.target.value) || 100) })
                           }
                         />
+                      </div>
+                    )}
+
+                    {isLogicGate && (
+                      <>
+                        <div className="sim-two-col">
+                          <div className="field-stack">
+                            <label>HIGH 電圧 V_H (V)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              step={0.5}
+                              value={sim.logicVHigh ?? 5}
+                              onChange={(e) => patchSim({ logicVHigh: Number(e.target.value) })}
+                            />
+                          </div>
+                          <div className="field-stack">
+                            <label>LOW 電圧 V_L (V)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              step={0.5}
+                              value={sim.logicVLow ?? 0}
+                              onChange={(e) => patchSim({ logicVLow: Number(e.target.value) })}
+                            />
+                          </div>
+                        </div>
+                        <div className="sim-two-col">
+                          <div className="field-stack">
+                            <label>閾値 V_th (V)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              step={0.1}
+                              value={
+                                sim.logicThreshold ??
+                                0.5 * ((sim.logicVHigh ?? 5) + (sim.logicVLow ?? 0))
+                              }
+                              onChange={(e) =>
+                                patchSim({
+                                  logicThreshold:
+                                    e.target.value === '' ? undefined : Number(e.target.value),
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="field-stack">
+                            <label>出力抵抗 R_out (Ω)</label>
+                            <input
+                              type="number"
+                              className="text-input"
+                              min={1}
+                              step={10}
+                              value={sim.logicRout ?? 50}
+                              onChange={(e) =>
+                                patchSim({ logicRout: Math.max(1, Number(e.target.value) || 50) })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    {isCtrlGain && (
+                      <div className="field-stack">
+                        <label>
+                          {t === 'CTRL_INTEGRATOR' ? '積分ゲイン K (K/s)' : '比例ゲイン K'}
+                        </label>
+                        <input
+                          type="number"
+                          className="text-input"
+                          step={0.5}
+                          value={sim.ctrlGain ?? parsed ?? 1}
+                          onChange={(e) =>
+                            patchSim({
+                              ctrlGain: e.target.value === '' ? undefined : Number(e.target.value),
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {isCtrlBlock && (
+                      <>
+                        <div className="field-stack">
+                          <label>伝達関数 分子係数 (s 降順, 例: 2, 8)</label>
+                          <input
+                            type="text"
+                            className="text-input"
+                            placeholder="空欄時はラベルから自動解析"
+                            value={sim.ctrlNum ?? ''}
+                            onChange={(e) =>
+                              patchSim({
+                                ctrlNum: e.target.value.trim() ? e.target.value : undefined,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field-stack">
+                          <label>伝達関数 分母係数 (s 降順, 例: 1, 4, 100)</label>
+                          <input
+                            type="text"
+                            className="text-input"
+                            placeholder="空欄時はラベルから自動解析"
+                            value={sim.ctrlDen ?? ''}
+                            onChange={(e) =>
+                              patchSim({
+                                ctrlDen: e.target.value.trim() ? e.target.value : undefined,
+                              })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {isCtrlSat && (
+                      <div className="sim-two-col">
+                        <div className="field-stack">
+                          <label>下限 Min</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            step={0.5}
+                            value={sim.ctrlSatMin ?? -1}
+                            onChange={(e) => patchSim({ ctrlSatMin: Number(e.target.value) })}
+                          />
+                        </div>
+                        <div className="field-stack">
+                          <label>上限 Max</label>
+                          <input
+                            type="number"
+                            className="text-input"
+                            step={0.5}
+                            value={sim.ctrlSatMax ?? 1}
+                            onChange={(e) => patchSim({ ctrlSatMax: Number(e.target.value) })}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>

@@ -423,7 +423,22 @@ function createFeedbackControlSheet(): SheetDocument {
         rotation: 0,
         refDes: 'R(s)',
         value: '',
-        props: { showRefDes: true, showValue: false, labelPosition: 'left' },
+        props: {
+          showRefDes: true,
+          showValue: false,
+          labelPosition: 'left',
+          sim: {
+            portMode: 'source',
+            waveform: 'pulse',
+            dcValue: 1,
+            pulseLow: 0,
+            pulseHigh: 1,
+            frequency: 0.2,
+            dutyCycle: 0.99,
+            acMagnitude: 1,
+            acPhaseDeg: 0,
+          },
+        },
       },
       {
         id: 'sum',
@@ -453,7 +468,12 @@ function createFeedbackControlSheet(): SheetDocument {
         rotation: 0,
         refDes: '',
         value: 'C(s)',
-        props: { showRefDes: false, showValue: true, labelPosition: 'auto' },
+        props: {
+          showRefDes: false,
+          showValue: true,
+          labelPosition: 'auto',
+          sim: { ctrlNum: '2, 8', ctrlDen: '1, 0' },
+        },
       },
       {
         id: 'g_blk',
@@ -463,7 +483,12 @@ function createFeedbackControlSheet(): SheetDocument {
         rotation: 0,
         refDes: '',
         value: 'G(s)',
-        props: { showRefDes: false, showValue: true, labelPosition: 'auto' },
+        props: {
+          showRefDes: false,
+          showValue: true,
+          labelPosition: 'auto',
+          sim: { ctrlNum: '1', ctrlDen: '0.2, 1' },
+        },
       },
       {
         id: 'h_blk',
@@ -473,7 +498,12 @@ function createFeedbackControlSheet(): SheetDocument {
         rotation: 180,
         refDes: '',
         value: 'H(s)',
-        props: { showRefDes: false, showValue: true, labelPosition: 'auto' },
+        props: {
+          showRefDes: false,
+          showValue: true,
+          labelPosition: 'auto',
+          sim: { ctrlNum: '1', ctrlDen: '1' },
+        },
       },
       {
         id: 'y_out',

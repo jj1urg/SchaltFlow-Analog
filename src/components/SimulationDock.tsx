@@ -28,9 +28,13 @@ const STOP_TIME_PRESETS: Array<{ label: string; value: number }> = [
   { label: '5 ms', value: 0.005 },
   { label: '20 ms', value: 0.02 },
   { label: '100 ms', value: 0.1 },
+  { label: '0.5 s', value: 0.5 },
+  { label: '2 s', value: 2 },
+  { label: '5 s', value: 5 },
 ];
 
 const AC_RANGE_PRESETS: Array<{ label: string; startHz: number; stopHz: number }> = [
+  { label: '0.1 Hz – 100 Hz', startHz: 0.1, stopHz: 100 },
   { label: '1 Hz – 100 kHz', startHz: 1, stopHz: 100_000 },
   { label: '10 Hz – 1 MHz', startHz: 10, stopHz: 1_000_000 },
   { label: '100 Hz – 10 MHz', startHz: 100, stopHz: 10_000_000 },

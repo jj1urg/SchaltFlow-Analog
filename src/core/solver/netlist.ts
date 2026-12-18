@@ -1,6 +1,7 @@
 import { getComponentPins, getPinWorldPos } from '../catalog';
 import { formatPlainMathLabel } from '../mathLabel';
-import { ComponentInstance, Point, SheetDocument } from '../types';
+import { ComponentInstance, Point, SheetDocument, SumPortSign } from '../types';
+import { LogicGateOp, parseCoeffList, parseTransferFunction, TransferFunction } from './control';
 import { ExtractedNetlist, NetlistElement, SimDiagnostic, SourceExcitation } from './types';
 import { parseEngineeringValue } from './valueParser';
 
@@ -247,11 +248,16 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
     }
   }
 
-  const hasGround = gndKeys.length > 0;
+  const hasExplicitGround = gndKeys.length > 0;
+  const hasSignalFlowBlocks = sheet.components.some(
+    (c) => c.type.startsWith('LOGIC_') || c.type.startsWith('CTRL_'),
+  );
+  // Signal-flow control diagrams and logic circuits implicitly reference node 0 without requiring a GND symbol
+  const hasGround = hasExplicitGround || hasSignalFlowBlocks;
   for (let i = 1; i < gndKeys.length; i++) {
     uf.union(gndKeys[0], gndKeys[i]);
   }
-  const gndRoot = hasGround ? uf.find(gndKeys[0]) : null;
+  const gndRoot = hasExplicitGround ? uf.find(gndKeys[0]) : null;
 
   // 5. Assign sequential integer node IDs (0 = GND, 1..N = non-ground nets)
   const rootToNode = new Map<string, number>();
@@ -689,6 +695,130 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
         break;
       }
 
+      // Stage 2C: Mixed-Signal Digital Logic Gates
+      case 'LOGIC_AND':
+      case 'LOGIC_OR':
+      case 'LOGIC_NOT':
+      case 'LOGIC_NAND':
+      case 'LOGIC_NOR':
+      case 'LOGIC_XOR':
+      case 'LOGIC_XNOR':
+      case 'LOGIC_BUF': {
+        const op = comp.type.slice('LOGIC_'.length) as LogicGateOp;
+        const vHigh = comp.props.sim?.logicVHigh ?? 5;
+        const vLow = comp.props.sim?.logicVLow ?? 0;
+        const vTh = comp.props.sim?.logicThreshold ?? 0.5 * (vHigh + vLow);
+        const rOut = Math.max(1, comp.props.sim?.logicRout ?? 50);
+        const isUnary = op === 'NOT' || op === 'BUF';
+        elements.push({
+          kind: 'logic_gate',
+          componentId: comp.id,
+          refDes,
+          op,
+          nA: pinNode(comp.id, 'a'),
+          nB: isUnary ? undefined : pinNode(comp.id, 'b'),
+          nOut: pinNode(comp.id, 'y'),
+          vHigh,
+          vLow,
+          vTh,
+          rOut,
+        });
+        break;
+      }
+
+      // Stage 2C: Control Theory Block Diagram Elements
+      case 'CTRL_SUM': {
+        const portDefs: { pinId: string; sign: SumPortSign }[] = [
+          { pinId: 'left', sign: comp.props.sumLeftSign ?? '+' },
+          { pinId: 'right', sign: comp.props.sumRightSign ?? 'out' },
+          { pinId: 'top', sign: comp.props.sumTopSign ?? 'none' },
+          { pinId: 'bottom', sign: comp.props.sumBottomSign ?? '-' },
+        ];
+        const outDef = portDefs.find((pd) => pd.sign === 'out') ?? portDefs[1];
+        const inputs: { node: number; sign: 1 | -1 }[] = [];
+        for (const pd of portDefs) {
+          if (pd.sign === '+' || pd.sign === '-') {
+            inputs.push({ node: pinNode(comp.id, pd.pinId), sign: pd.sign === '+' ? 1 : -1 });
+          }
+        }
+        elements.push({
+          kind: 'ctrl_sum',
+          componentId: comp.id,
+          refDes: refDes || 'Σ',
+          inputs,
+          nOut: pinNode(comp.id, outDef.pinId),
+        });
+        break;
+      }
+
+      case 'CTRL_GAIN': {
+        const parsedK = parseEngineeringValue(comp.value);
+        const k = comp.props.sim?.ctrlGain ?? parsedK ?? 1;
+        elements.push({
+          kind: 'ctrl_tf',
+          componentId: comp.id,
+          refDes: refDes || comp.value || 'K',
+          nIn: pinNode(comp.id, 'in'),
+          nOut: pinNode(comp.id, 'out'),
+          tf: { num: [k], den: [1] },
+        });
+        break;
+      }
+
+      case 'CTRL_INTEGRATOR': {
+        const parsedTf = parseTransferFunction(comp.value);
+        const k =
+          comp.props.sim?.ctrlGain ??
+          (parsedTf && parsedTf.den.length === 2 && parsedTf.den[1] === 0
+            ? parsedTf.num[parsedTf.num.length - 1] / parsedTf.den[0]
+            : undefined) ??
+          1;
+        elements.push({
+          kind: 'ctrl_tf',
+          componentId: comp.id,
+          refDes: refDes || comp.value || '1/s',
+          nIn: pinNode(comp.id, 'in'),
+          nOut: pinNode(comp.id, 'out'),
+          tf: { num: [k], den: [1, 0] },
+        });
+        break;
+      }
+
+      case 'CTRL_BLOCK': {
+        const customNum = parseCoeffList(comp.props.sim?.ctrlNum);
+        const customDen = parseCoeffList(comp.props.sim?.ctrlDen);
+        let tf: TransferFunction;
+        if (customNum && customDen && customDen.some((c) => Math.abs(c) > 1e-15)) {
+          tf = { num: customNum, den: customDen };
+        } else {
+          tf = parseTransferFunction(comp.value) ?? { num: [1], den: [1] };
+        }
+        elements.push({
+          kind: 'ctrl_tf',
+          componentId: comp.id,
+          refDes: refDes || comp.value || 'G(s)',
+          nIn: pinNode(comp.id, 'in'),
+          nOut: pinNode(comp.id, 'out'),
+          tf,
+        });
+        break;
+      }
+
+      case 'CTRL_SATURATION': {
+        const satMin = comp.props.sim?.ctrlSatMin ?? -1;
+        const satMax = comp.props.sim?.ctrlSatMax ?? 1;
+        elements.push({
+          kind: 'ctrl_sat',
+          componentId: comp.id,
+          refDes: refDes || 'SAT',
+          nIn: pinNode(comp.id, 'in'),
+          nOut: pinNode(comp.id, 'out'),
+          satMin,
+          satMax,
+        });
+        break;
+      }
+
       // Annotations, grounds, test points -> no MNA element needed
       case 'GND':
       case 'GND_SIGNAL':
@@ -701,12 +831,12 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
       case 'CTRL_BRANCH':
         break;
 
-      // Stage 2B / 2C components not yet modeled in Stage 2A
+      // Remaining specialized symbols (DSP/RTL/SCR/JFET/Transformer) not yet modeled
       default: {
         diagnostics.push({
           severity: 'warning',
           componentId: comp.id,
-          message: `素子 "${refDes}" (${comp.type}) は Stage 2A（線形解析）では未対応のため無視されました（Stage 2B/2C で対応予定）。`,
+          message: `素子 "${refDes}" (${comp.type}) は現在の解析モデルでは未対応のため無視されました。`,
         });
         break;
       }

@@ -1,4 +1,5 @@
 import { Point, SourceWaveform } from '../types';
+import type { LogicGateOp, TransferFunction } from './control';
 
 export type SimAnalysisMode = 'dc' | 'tran' | 'ac' | 'sweep';
 
@@ -114,6 +115,43 @@ export type NetlistElement =
       is: number;
       betaF: number;
       betaR: number;
+    }
+  | {
+      kind: 'logic_gate';
+      componentId: string;
+      refDes: string;
+      op: LogicGateOp;
+      nA: number;
+      nB?: number;
+      nOut: number;
+      vHigh: number;
+      vLow: number;
+      vTh: number;
+      rOut: number;
+    }
+  | {
+      kind: 'ctrl_sum';
+      componentId: string;
+      refDes: string;
+      inputs: { node: number; sign: 1 | -1 }[];
+      nOut: number;
+    }
+  | {
+      kind: 'ctrl_tf';
+      componentId: string;
+      refDes: string;
+      nIn: number;
+      nOut: number;
+      tf: TransferFunction;
+    }
+  | {
+      kind: 'ctrl_sat';
+      componentId: string;
+      refDes: string;
+      nIn: number;
+      nOut: number;
+      satMin: number;
+      satMax: number;
     };
 
 export interface ExtractedNetlist {
