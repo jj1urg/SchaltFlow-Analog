@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -55,10 +55,40 @@ const DiagnosticsStrip: React.FC<{ diagnostics: SimDiagnostic[] }> = ({ diagnost
   );
 };
 
+/** Measure the plot container's live CSS pixel dimensions so SVG text/markers stay crisp 1:1 on resize */
+function usePlotBoxSize(
+  ref: React.RefObject<HTMLDivElement | null>,
+  fallbackW = 720,
+  fallbackH = 170,
+): { width: number; height: number } {
+  const [size, setSize] = useState({ width: fallbackW, height: fallbackH });
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const nextW = Math.max(240, Math.floor(el.clientWidth));
+      const nextH = Math.max(120, Math.floor(el.clientHeight));
+      setSize((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [ref]);
+
+  return size;
+}
+
 const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
   const { tranResult, probes } = sim;
+  const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const boxSize = usePlotBoxSize(wrapRef, 720, 170);
 
   const series = useMemo(() => {
     if (!tranResult?.ok) return [];
@@ -86,14 +116,14 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
     );
   }
 
-  const W = 720;
-  const H = 170;
-  const padL = 58;
+  const W = boxSize.width;
+  const H = boxSize.height;
+  const padL = 62;
   const padR = 16;
   const padT = 14;
-  const padB = 26;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const padB = 24;
+  const plotW = Math.max(40, W - padL - padR);
+  const plotH = Math.max(40, H - padT - padB);
 
   let yMin = Infinity;
   let yMax = -Infinity;
@@ -122,7 +152,11 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
   const xOf = (t: number) => padL + (t / tMax) * plotW;
   const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
 
-  const yTicks = [yMax, (yMax + yMin) / 2, yMin];
+  const yTickCount = plotH >= 145 ? 5 : 3;
+  const yTicks = Array.from(
+    { length: yTickCount },
+    (_, i) => yMax - ((yMax - yMin) * i) / (yTickCount - 1),
+  );
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * tMax);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -135,7 +169,7 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
   };
 
   return (
-    <div className="sim-plot-wrap">
+    <div ref={wrapRef} className="sim-plot-wrap">
       {hoverIdx !== null && (
         <div className="sim-cursor-readout">
           <span className="cursor-x">t = {formatEngineeringValue(times[hoverIdx], 's')}</span>
@@ -149,8 +183,9 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
       <svg
         ref={svgRef}
         className="sim-plot-svg"
+        width={W}
+        height={H}
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
@@ -226,8 +261,10 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
 
 const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
   const { acResult, probes } = sim;
+  const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const boxSize = usePlotBoxSize(wrapRef, 720, 186);
 
   const series = useMemo(() => {
     if (!acResult?.ok) return [];
@@ -256,17 +293,18 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
     );
   }
 
-  const W = 720;
-  const H = 186;
-  const padL = 56;
+  const W = boxSize.width;
+  const H = boxSize.height;
+  const padL = 60;
   const padR = 16;
-  const padT = 10;
+  const padT = 12;
   const gap = 14;
   const padB = 22;
-  const plotW = W - padL - padR;
-  const magH = (H - padT - padB - gap) * 0.56;
+  const plotW = Math.max(40, W - padL - padR);
+  const innerH = Math.max(60, H - padT - padB - gap);
+  const magH = innerH * 0.56;
   const phTop = padT + magH + gap;
-  const phH = (H - padT - padB - gap) * 0.44;
+  const phH = innerH * 0.44;
 
   const freqs = acResult.frequencies;
   const logMin = Math.log10(Math.max(1e-3, freqs[0]));
@@ -324,7 +362,7 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
   };
 
   return (
-    <div className="sim-plot-wrap">
+    <div ref={wrapRef} className="sim-plot-wrap">
       {hoverIdx !== null && (
         <div className="sim-cursor-readout">
           <span className="cursor-x">f = {formatEngineeringValue(freqs[hoverIdx], 'Hz')}</span>
@@ -339,8 +377,9 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
       <svg
         ref={svgRef}
         className="sim-plot-svg"
+        width={W}
+        height={H}
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >

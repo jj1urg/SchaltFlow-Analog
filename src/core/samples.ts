@@ -13,7 +13,21 @@ function createInvertingAmpSheet(): SheetDocument {
         rotation: 0,
         refDes: 'V_{in}',
         value: '',
-        props: { showRefDes: true, showValue: false, labelPosition: 'left' },
+        props: {
+          showRefDes: true,
+          showValue: false,
+          labelPosition: 'left',
+          sim: {
+            portMode: 'source',
+            waveform: 'dc',
+            dcValue: 1,
+            amplitude: 1,
+            frequency: 1000,
+            dcOffset: 0,
+            acMagnitude: 1,
+            acPhaseDeg: 0,
+          },
+        },
       },
       {
         id: 'r1',

@@ -183,11 +183,9 @@ describe('MNA Stage 2A — DC Operating Point', () => {
     expect(dc.componentResults['r1'].power).toBeCloseTo(0.0025, 7);
   });
 
-  it('solves the sample inverting amplifier (R1=10k, Rf=100k, Vin=1V -> Vout=-10V)', () => {
+  it('solves the sample inverting amplifier out of the box (R1=10k, Rf=100k, Vin=1V -> Vout=-10V)', () => {
     const proj = createSampleProject();
-    const invSheet = structuredClone(proj.sheets['sheet_inv_amp']);
-    const vinComp = invSheet.components.find((c) => c.id === 'vin')!;
-    vinComp.props.sim = { portMode: 'source', waveform: 'dc', dcValue: 1.0 };
+    const invSheet = proj.sheets['sheet_inv_amp'];
 
     const dc = solveDcOperatingPoint(invSheet);
     expect(dc.ok).toBe(true);
