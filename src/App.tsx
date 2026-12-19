@@ -7,11 +7,17 @@ import { ComponentPalette, DragComponentPayload } from './components/ComponentPa
 import { ContextMenu, ContextMenuState } from './components/ContextMenu';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ExportModal, ShortcutsModal } from './components/Modals';
+import { NewProjectModal } from './components/NewProjectModal';
 import { SchematicCanvas } from './components/SchematicCanvas';
 import { SimulationDock } from './components/SimulationDock';
 import { TopBar } from './components/TopBar';
 import { COMPONENT_CATALOG, GRID_SIZE, snapToGrid } from './core/catalog';
 import { buildFeedbackIssueUrl } from './core/feedback';
+import {
+  createBlankAnalogProject,
+  NewProjectChoice,
+  shouldConfirmBeforeNewProject,
+} from './core/projectLifecycle';
 import {
   CanvasTheme,
   ComponentInstance,
@@ -106,6 +112,8 @@ export const App: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
+  const [showNewProjectModal, setShowNewProjectModal] = useState(false);
+  const pristineBlankFpRef = useRef<string | null>(null);
 
   const sim = useAnalogSimulation(activeSheet);
   const [simDockHeight, setSimDockHeight] = useState(248);
@@ -462,6 +470,26 @@ export const App: React.FC = () => {
         }
         onToggleCrossingStyle={(crossingStyle) => store.updateSettings({ crossingStyle })}
         onToggleGrid={() => store.updateSettings({ showGrid: !project.settings.showGrid })}
+        onNewProject={() => {
+          const isPristineBlank =
+            pristineBlankFpRef.current !== null &&
+            JSON.stringify(project) === pristineBlankFpRef.current;
+          if (
+            !shouldConfirmBeforeNewProject({
+              syncStatus: cloudSync.syncState.status,
+              linkedProjectId: cloudSync.syncState.projectId,
+              isPristineBlank,
+            })
+          ) {
+            const blank = createBlankAnalogProject(project.settings);
+            pristineBlankFpRef.current = JSON.stringify(blank);
+            cloudSync.detachToLocal();
+            store.replaceProjectDocument(blank);
+            store.showToast('新規プロジェクトを作成しました');
+            return;
+          }
+          setShowNewProjectModal(true);
+        }}
         onSaveProject={store.saveProjectToFile}
         onLoadProjectFile={(file) => {
           cloudSync.detachToLocal();
@@ -739,6 +767,43 @@ export const App: React.FC = () => {
         />
       )}
       {showShortcutsModal && <ShortcutsModal onClose={() => setShowShortcutsModal(false)} />}
+
+      {showNewProjectModal && (
+        <NewProjectModal
+          projectName={project.name}
+          userLoggedIn={Boolean(cloudSync.user)}
+          linkedProjectId={cloudSync.syncState.projectId}
+          syncStatus={cloudSync.syncState.status}
+          busy={cloudSync.busyAction}
+          onChoice={(choice: NewProjectChoice) => {
+            void (async () => {
+              if (choice === 'cancel') {
+                setShowNewProjectModal(false);
+                return;
+              }
+              const finishReset = (msg: string) => {
+                const blank = createBlankAnalogProject(project.settings);
+                pristineBlankFpRef.current = JSON.stringify(blank);
+                cloudSync.detachToLocal();
+                store.replaceProjectDocument(blank);
+                setShowNewProjectModal(false);
+                store.showToast(msg);
+              };
+              if (choice === 'save_cloud') {
+                const saved = await cloudSync.saveToCloudNow();
+                if (saved) finishReset('クラウドへ保存し、新規プロジェクトを作成しました');
+                return;
+              }
+              if (choice === 'save_local') {
+                store.saveProjectToFile();
+                finishReset('ローカルへ保存し、新規プロジェクトを作成しました');
+                return;
+              }
+              finishReset('前のプロジェクトを破棄し、新規プロジェクトを作成しました');
+            })();
+          }}
+        />
+      )}
 
       {showConflictModal && cloudSync.syncState.conflict && (
         <CloudConflictModal

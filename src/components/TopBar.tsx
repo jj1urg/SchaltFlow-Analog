@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   Activity,
   Download,
+  FilePlus2,
   FolderOpen,
   Grid,
   HelpCircle,
@@ -41,6 +42,7 @@ interface TopBarProps {
   onToggleRouteMode: () => void;
   onToggleCrossingStyle: (style: CrossingStyle) => void;
   onToggleGrid: () => void;
+  onNewProject: () => void;
   onSaveProject: () => void;
   onLoadProjectFile: (file: File) => void;
   onOpenExport: () => void;
@@ -69,6 +71,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleRouteMode,
   onToggleCrossingStyle,
   onToggleGrid,
+  onNewProject,
   onSaveProject,
   onLoadProjectFile,
   onOpenExport,
@@ -241,6 +244,14 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <div className="divider" />
 
+          <button
+            className="icon-btn"
+            onClick={onNewProject}
+            data-tooltip="新規プロジェクトを作成"
+            aria-label="新規プロジェクトを作成"
+          >
+            <FilePlus2 size={15} />
+          </button>
           <button
             className="icon-btn"
             onClick={() => openFileRef.current?.click()}
