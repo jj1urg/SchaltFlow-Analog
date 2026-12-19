@@ -6,8 +6,14 @@
     <title>SchaltFlow Analog — Publication-Quality Schematic Editor</title>
     <meta
       name="description"
-      content="レポート・講義資料・論文品質の電気・電子回路図をGUIで直感的に作成し、JIS/IEC/IEEE標準規格記号の切り替えやSVG・CircuiTikZ・Typst出力に対応したWeb回路図エディタ。"
+      content="レポート・講義資料・論文品質の電気・電子回路図をGUIで直感的に作成し、JIS/IEC/IEEE標準規格記号の切り替えやDC/AC/過渡解析、SVG・CircuiTikZ・Typst出力に対応したWeb回路図エディタ。"
     />
+    <meta
+      name="keywords"
+      content="SchaltFlow,SchaltFlow Analog,電気回路図エディタ,電子回路,CircuiTikZ,LaTeX,Typst,IEC,JIS,IEEE,アナログシミュレーション,ボード線図,PWA"
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://schaltflow.arrow-xt.com/analog/" />
     <meta name="theme-color" content="#0b1120" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -49,9 +55,57 @@
       content="IEC/JIS・IEEE/ANSI規格記号とSVG・PNG・CircuiTikZ・Typst出力に対応した出版品質のWeb電気回路図エディタ。"
     />
     <meta name="twitter:image" content="https://schaltflow.arrow-xt.com/analog/og-image.png?v=3" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "SchaltFlow Analog",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, iOS, Android, macOS, Windows, Linux",
+        "url": "https://schaltflow.arrow-xt.com/analog/",
+        "inLanguage": "ja",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "SchaltFlow",
+          "url": "https://schaltflow.arrow-xt.com/"
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "JPY"
+        },
+        "sameAs": ["https://github.com/jj1urg/SchaltFlow-Analog"],
+        "description": "IEC/JIS・IEEE/ANSI規格記号切替、シャープ90度自動配線、DC/AC/過渡シミュレーション、SVG・PNG・LaTeX (CircuiTikZ)・Typst出力に対応した出版品質のWeb電気・電子回路図エディタ。"
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main
+        style="
+          max-width: 720px;
+          margin: 40px auto;
+          padding: 0 16px;
+          font-family: sans-serif;
+          line-height: 1.7;
+        "
+      >
+        <h1>SchaltFlow Analog — Publication-Quality Schematic Editor</h1>
+        <p>
+          レポート・講義資料・論文品質の電気・電子回路図をブラウザで直感的に作図し、DC動作点・ACボード線図・過渡波形解析および
+          SVG / PNG / LaTeX (CircuiTikZ) / Typst 出力が行える Web 回路図エディタです。IEC /
+          JIS・IEEE / ANSI 規格記号切替と PWA オフライン動作に対応しています。
+        </p>
+        <p>
+          ご利用には JavaScript を有効にしてください。アプリ一覧は
+          <a href="https://schaltflow.arrow-xt.com/">SchaltFlow Suite Hub</a>
+          から確認できます。
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

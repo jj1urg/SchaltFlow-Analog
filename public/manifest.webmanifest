@@ -1,7 +1,7 @@
 {
   "id": "/analog/",
   "name": "SchaltFlow Analog — Publication-Quality Schematic Editor",
-  "short_name": "SF Analog",
+  "short_name": "SchaltFlow Analog",
   "description": "Publication-quality GUI electrical & electronic schematic editor with JIS/IEC/IEEE symbols and SVG/CircuiTikZ/Typst export",
   "start_url": "/analog/",
   "scope": "/analog/",

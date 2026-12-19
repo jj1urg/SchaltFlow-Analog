@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-20 — v0.13-r0.1 PWA アプリ名統一（`SchaltFlow Analog`）＆ SEO / AI 検索メタデータ追加
+
+### 実施内容
+
+- **PWA アプリ名の統一** (`public/manifest.webmanifest`):
+  - `short_name` を `SF Analog` から `SchaltFlow Analog` へ変更し、Suite 全体で `SchaltFlow ***` 表記に統一しました。
+- **SEO / AI 検索向けメタデータ追加** (`index.html`):
+  - `<link rel="canonical">`、`robots` / `keywords`、`SoftwareApplication` JSON-LD 構造化データ、および JS 非実行クローラー向け `<noscript>` 概要を追加しました。
+
 ## 2026-12-20 — v0.13-r0.0 新規プロジェクト作成動線（4択保存確認モーダル）導入
 
 ### 実施内容
