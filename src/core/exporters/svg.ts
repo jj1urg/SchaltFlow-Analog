@@ -2,7 +2,12 @@ import { COMPONENT_CATALOG, getComponentBounds } from '../catalog';
 import { computeComponentLabels } from '../labelLayout';
 import { layoutMathLabel, measureMathLabelBox } from '../mathLabel';
 import { findWireCrossings, findWireJunctions } from '../routing';
-import { buildConnectedPinMap, buildSymbolPrimitives, SymbolPrimitive } from '../symbols';
+import {
+  buildConnectedPinMap,
+  buildSymbolPrimitives,
+  resolveUprightTextAlign,
+  SymbolPrimitive,
+} from '../symbols';
 import {
   ComponentInstance,
   ComponentType,
@@ -155,7 +160,7 @@ function primitiveToSvg(
       const inner = svgMathText(prim.text, 0, 0, {
         fontSize: prim.fontSize,
         color: strokeColor,
-        align: 'center',
+        align: resolveUprightTextAlign(prim.align, comp, prim.keepUpright),
         bold: prim.bold,
         italic: prim.italic,
         fontFamily,

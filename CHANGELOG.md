@@ -4,6 +4,13 @@
 
 ---
 
+## 2026-12-21 — v0.15-r1.0 汎用 IC ピンラベル内側アライン修正
+
+### 実施内容
+
+- **汎用 IC ピンラベルの内側アライン対応** (`src/core/symbols.ts`, `src/canvas/renderer.ts`, `src/core/exporters/svg.ts`, `tests/generic_ic_spice.test.ts`):
+  - `SymbolPrimitive`（`text`）に `align` プロパティを追加し、Canvas レンダラおよび SVG エクスポータが `resolveUprightTextAlign()` を通じて左右反転・回転時も含め常に IC 枠線の内側へ揃えて描画するように修正しました。
+
 ## 2026-12-21 — v0.15-r0.0 汎用 IC パッケージ素子（自由ピン配置）＆ SPICE `.SUBCKT` カスタムモデル読込対応
 
 ### 実施内容

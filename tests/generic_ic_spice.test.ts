@@ -5,7 +5,7 @@ import { exportSheetToSvg } from '../src/core/exporters/svg';
 import { exportSheetToTypst } from '../src/core/exporters/typst';
 import { solveAcAnalysis, solveDcOperatingPoint, solveTransientAnalysis } from '../src/core/solver';
 import { parseSpiceLibrary } from '../src/core/solver/spiceSubckt';
-import { buildSymbolPrimitives } from '../src/core/symbols';
+import { buildSymbolPrimitives, resolveUprightTextAlign } from '../src/core/symbols';
 import { ComponentInstance, SheetDocument, Wire } from '../src/core/types';
 
 function makeComp(
@@ -69,8 +69,13 @@ describe('Generic IC (`IC_GENERIC`) geometry, custom pins, and exporters', () =>
 
     const prims = buildSymbolPrimitives(ic, 'iec');
     expect(prims.some((pr) => pr.kind === 'rect')).toBe(true);
-    expect(prims.some((pr) => pr.kind === 'text' && pr.text === 'TRIG')).toBe(true);
-    expect(prims.some((pr) => pr.kind === 'text' && pr.text === 'OUT')).toBe(true);
+    const trigPrim = prims.find((pr) => pr.kind === 'text' && pr.text === 'TRIG');
+    const outPrim = prims.find((pr) => pr.kind === 'text' && pr.text === 'OUT');
+    expect(trigPrim && trigPrim.kind === 'text' ? trigPrim.align : null).toBe('left');
+    expect(outPrim && outPrim.kind === 'text' ? outPrim.align : null).toBe('right');
+    expect(resolveUprightTextAlign('left', { ...ic, flipX: true }, true)).toBe('right');
+    expect(resolveUprightTextAlign('right', { ...ic, rotation: 180 }, true)).toBe('left');
+    expect(resolveUprightTextAlign('left', { ...ic, rotation: 90 }, true)).toBe('center');
 
     const sheet: SheetDocument = { id: 's1', name: 'IC Test', components: [ic], wires: [] };
     const svg = exportSheetToSvg(sheet, {

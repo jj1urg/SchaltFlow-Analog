@@ -59,11 +59,29 @@ export type SymbolPrimitive =
       y: number;
       text: string;
       fontSize: number;
+      align?: 'left' | 'center' | 'right';
       bold?: boolean;
       italic?: boolean;
       /** Keep text upright even if component is rotated/flipped */
       keepUpright?: boolean;
     };
+
+/**
+ * Resolve horizontal text alignment after `keepUpright` cancels component flip/rotation,
+ * so inward-aligned pin labels stay strictly inside the IC wall regardless of flipX/rotation.
+ */
+export function resolveUprightTextAlign(
+  align: 'left' | 'center' | 'right' | undefined,
+  comp: ComponentInstance,
+  keepUpright?: boolean,
+): 'left' | 'center' | 'right' {
+  if (!align || align === 'center' || !keepUpright) return align ?? 'center';
+  const rot = ((comp.rotation % 360) + 360) % 360;
+  if (rot === 90 || rot === 270) return 'center';
+  const invertedX = rot === 180 ? !comp.flipX : Boolean(comp.flipX);
+  if (!invertedX) return align;
+  return align === 'left' ? 'right' : 'left';
+}
 
 export function resolveComponentStandard(
   comp: ComponentInstance,
@@ -1071,7 +1089,7 @@ export function buildSymbolPrimitives(
           if (p.side === 'left') {
             prims.push({
               kind: 'text',
-              x: -halfW + 5,
+              x: -halfW + 6,
               y: p.dy,
               text: p.name,
               fontSize: 9.5,
@@ -1081,7 +1099,7 @@ export function buildSymbolPrimitives(
           } else if (p.side === 'right') {
             prims.push({
               kind: 'text',
-              x: halfW - 5,
+              x: halfW - 6,
               y: p.dy,
               text: p.name,
               fontSize: 9.5,
@@ -1092,7 +1110,7 @@ export function buildSymbolPrimitives(
             prims.push({
               kind: 'text',
               x: p.dx,
-              y: -halfH + 9,
+              y: -halfH + 10,
               text: p.name,
               fontSize: 9,
               align: 'center',
@@ -1102,7 +1120,7 @@ export function buildSymbolPrimitives(
             prims.push({
               kind: 'text',
               x: p.dx,
-              y: halfH - 9,
+              y: halfH - 10,
               text: p.name,
               fontSize: 9,
               align: 'center',

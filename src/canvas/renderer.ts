@@ -4,7 +4,12 @@ import { layoutMathLabel } from '../core/mathLabel';
 import { findWireCrossings, findWireJunctions } from '../core/routing';
 import { mapVoltageToColor } from '../core/heatmap';
 import { formatEngineeringValue } from '../core/solver';
-import { buildConnectedPinMap, buildSymbolPrimitives, SymbolPrimitive } from '../core/symbols';
+import {
+  buildConnectedPinMap,
+  buildSymbolPrimitives,
+  resolveUprightTextAlign,
+  SymbolPrimitive,
+} from '../core/symbols';
 import type { SimOverlayData } from '../store/useAnalogSimulation';
 import {
   CanvasTheme,
@@ -255,7 +260,7 @@ function drawPrimitive(
       drawMathText(ctx, prim.text, 0, 0, {
         fontSize: prim.fontSize,
         color: strokeColor,
-        align: 'center',
+        align: resolveUprightTextAlign(prim.align, comp, prim.keepUpright),
         bold: prim.bold,
         italic: prim.italic,
       });
