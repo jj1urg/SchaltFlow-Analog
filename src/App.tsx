@@ -16,8 +16,10 @@ import { buildFeedbackIssueUrl } from './core/feedback';
 import {
   createBlankAnalogProject,
   NewProjectChoice,
+  shouldConfirmBeforeLoadSample,
   shouldConfirmBeforeNewProject,
 } from './core/projectLifecycle';
+import { resolveOpenTabIds } from './core/tabs';
 import {
   CanvasTheme,
   ComponentInstance,
@@ -112,7 +114,9 @@ export const App: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
-  const [showNewProjectModal, setShowNewProjectModal] = useState(false);
+  const [pendingReplaceAction, setPendingReplaceAction] = useState<
+    null | { kind: 'new_project' } | { kind: 'load_sample' }
+  >(null);
   const pristineBlankFpRef = useRef<string | null>(null);
 
   const sim = useAnalogSimulation(activeSheet);
@@ -492,7 +496,7 @@ export const App: React.FC = () => {
             store.showToast('新規プロジェクトを作成しました');
             return;
           }
-          setShowNewProjectModal(true);
+          setPendingReplaceAction({ kind: 'new_project' });
         }}
         onSaveProject={store.saveProjectToFile}
         onLoadProjectFile={(file) => {
@@ -522,8 +526,14 @@ export const App: React.FC = () => {
           window.open(url, '_blank', 'noopener,noreferrer');
         }}
         onLoadSamples={() => {
-          cloudSync.detachToLocal();
-          store.loadSamples();
+          const openTabCount = resolveOpenTabIds(project).length;
+          if (!shouldConfirmBeforeLoadSample(openTabCount)) {
+            pristineBlankFpRef.current = null;
+            cloudSync.detachToLocal();
+            store.loadSamples();
+            return;
+          }
+          setPendingReplaceAction({ kind: 'load_sample' });
         }}
         cloudSync={{
           authChecked: cloudSync.authChecked,
@@ -772,8 +782,10 @@ export const App: React.FC = () => {
       )}
       {showShortcutsModal && <ShortcutsModal onClose={() => setShowShortcutsModal(false)} />}
 
-      {showNewProjectModal && (
+      {pendingReplaceAction && (
         <NewProjectModal
+          mode={pendingReplaceAction.kind}
+          openTabCount={resolveOpenTabIds(project).length}
           projectName={project.name}
           userLoggedIn={Boolean(cloudSync.user)}
           linkedProjectId={cloudSync.syncState.projectId}
@@ -781,29 +793,44 @@ export const App: React.FC = () => {
           busy={cloudSync.busyAction}
           onChoice={(choice: NewProjectChoice) => {
             void (async () => {
-              if (choice === 'cancel') {
-                setShowNewProjectModal(false);
+              const action = pendingReplaceAction;
+              if (choice === 'cancel' || !action) {
+                setPendingReplaceAction(null);
                 return;
               }
-              const finishReset = (msg: string) => {
-                const blank = createBlankAnalogProject(project.settings);
-                pristineBlankFpRef.current = JSON.stringify(blank);
-                cloudSync.detachToLocal();
-                store.replaceProjectDocument(blank);
-                setShowNewProjectModal(false);
+              const finishReplace = (msg: string) => {
+                if (action.kind === 'load_sample') {
+                  pristineBlankFpRef.current = null;
+                  cloudSync.detachToLocal();
+                  store.loadSamples();
+                } else {
+                  const blank = createBlankAnalogProject(project.settings);
+                  pristineBlankFpRef.current = JSON.stringify(blank);
+                  cloudSync.detachToLocal();
+                  store.replaceProjectDocument(blank);
+                }
+                setPendingReplaceAction(null);
                 store.showToast(msg);
               };
+              const doneLabel =
+                action.kind === 'load_sample'
+                  ? 'サンプルを読み込みました'
+                  : '新規プロジェクトを作成しました';
               if (choice === 'save_cloud') {
                 const saved = await cloudSync.saveToCloudNow();
-                if (saved) finishReset('クラウドへ保存し、新規プロジェクトを作成しました');
+                if (saved) finishReplace(`クラウドへ保存し、${doneLabel}`);
                 return;
               }
               if (choice === 'save_local') {
                 store.saveProjectToFile();
-                finishReset('ローカルへ保存し、新規プロジェクトを作成しました');
+                finishReplace(`ローカルへ保存し、${doneLabel}`);
                 return;
               }
-              finishReset('前のプロジェクトを破棄し、新規プロジェクトを作成しました');
+              finishReplace(
+                action.kind === 'load_sample'
+                  ? '前のタブを閉じてサンプルを読み込みました'
+                  : '前のプロジェクトを破棄し、新規プロジェクトを作成しました',
+              );
             })();
           }}
         />
