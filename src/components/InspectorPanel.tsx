@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -18,7 +18,13 @@ import {
   getCompatibleReplacementTypes,
   STANDARD_LABELS,
 } from '../core/catalog';
-import { formatEngineeringValue, parseEngineeringValue, parseSpiceLibrary } from '../core/solver';
+import {
+  buildSpiceTextareaPropsPatch,
+  formatEngineeringValue,
+  parseEngineeringValue,
+  parseSpiceLibrary,
+  resetGenericIcSpiceProps,
+} from '../core/solver';
 import {
   ComponentInstance,
   ComponentProps,
@@ -110,6 +116,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   simActive = false,
 }) => {
   const [activeMathField, setActiveMathField] = useState<'refDes' | 'value'>('value');
+  const [spiceBoxOpen, setSpiceBoxOpen] = useState(false);
   const refDesInputRef = useRef<HTMLInputElement>(null);
   const valueInputRef = useRef<HTMLInputElement>(null);
   const spiceFileInputRef = useRef<HTMLInputElement>(null);
@@ -118,6 +125,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     sheet && selectedComponentIds.size === 1
       ? (sheet.components.find((c) => selectedComponentIds.has(c.id)) ?? null)
       : null;
+
+  useEffect(() => {
+    setSpiceBoxOpen(Boolean(selectedComp?.props.spiceSubckt?.trim()));
+  }, [selectedComp?.id]);
 
   const insertMathChip = (insert: string, cursorOffset = 0) => {
     if (!selectedComp) return;
@@ -1012,15 +1023,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </div>
                     </div>
 
-                    <details className="sim-inspector-box" open={Boolean(spiceText.trim())}>
+                    <details
+                      className="sim-inspector-box"
+                      open={spiceBoxOpen}
+                      onToggle={(e) => setSpiceBoxOpen(e.currentTarget.open)}
+                    >
                       <summary>SPICE モデル (.SUBCKT / 任意)</summary>
                       <div className="sim-inspector-body">
                         <div className="sim-parsed-hint">
                           {!spiceText.trim()
-                            ? '未設定：解析時は全ピン開放 (R = ∞) として扱われます。'
+                            ? '状態: ハイインピーダンス（未設定・全ピン開放 R = ∞）'
                             : activeSubckt
                               ? `読込済: ${activeSubckt.name} (${activeSubckt.ports.length}ポート / ${activeSubckt.elements.length}素子)`
-                              : '.SUBCKT 定義が見つかりません（開放 R = ∞ 扱い）'}
+                              : '.SUBCKT 定義が見つかりません（ハイインピーダンス開放 R = ∞ 扱い）'}
                         </div>
 
                         <div className="ic-spice-actions">
@@ -1049,25 +1064,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               ポートからピン生成
                             </button>
                           )}
-                          {spiceText.trim() && (
-                            <button
-                              type="button"
-                              className="ic-mini-btn danger"
-                              onClick={() =>
-                                onUpdateComponent(
-                                  selectedComp.id,
-                                  {},
-                                  {
-                                    spiceSubckt: undefined,
-                                    spiceSubcktName: undefined,
-                                    spicePinMap: undefined,
-                                  },
-                                )
-                              }
-                            >
-                              クリア
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            className="ic-mini-btn danger"
+                            disabled={
+                              !spiceText &&
+                              !selectedComp.props.spiceSubcktName &&
+                              !selectedComp.props.spicePinMap
+                            }
+                            title="SPICE モデルとポート対応をクリアしてハイインピーダンス (R = ∞) に戻す"
+                            onClick={() =>
+                              onUpdateComponent(selectedComp.id, {}, resetGenericIcSpiceProps())
+                            }
+                          >
+                            Hi-Z にリセット
+                          </button>
                         </div>
 
                         {parsedLib && parsedLib.subckts.length > 1 && (
@@ -1105,7 +1116,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             onUpdateComponent(
                               selectedComp.id,
                               {},
-                              { spiceSubckt: e.target.value || undefined },
+                              buildSpiceTextareaPropsPatch(e.target.value),
                             )
                           }
                         />

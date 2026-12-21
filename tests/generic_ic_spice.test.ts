@@ -4,7 +4,11 @@ import { exportSheetToCircuiTikz } from '../src/core/exporters/circuitikz';
 import { exportSheetToSvg } from '../src/core/exporters/svg';
 import { exportSheetToTypst } from '../src/core/exporters/typst';
 import { solveAcAnalysis, solveDcOperatingPoint, solveTransientAnalysis } from '../src/core/solver';
-import { parseSpiceLibrary } from '../src/core/solver/spiceSubckt';
+import {
+  buildSpiceTextareaPropsPatch,
+  parseSpiceLibrary,
+  resetGenericIcSpiceProps,
+} from '../src/core/solver/spiceSubckt';
 import { buildSymbolPrimitives, resolveUprightTextAlign } from '../src/core/symbols';
 import { ComponentInstance, SheetDocument, Wire } from '../src/core/types';
 
@@ -324,5 +328,70 @@ X1 OUT GND DIODE_CELL
     // Forward diode drop around ~0.65 - 0.75 V
     expect(dc.nodeVoltages[outNode]).toBeGreaterThan(0.55);
     expect(dc.nodeVoltages[outNode]).toBeLessThan(0.85);
+  });
+
+  it('resets a SPICE-modeled IC_GENERIC cleanly back to Hi-Z (open-circuit R = infinity) on explicit reset or empty text', () => {
+    const subckt = `
+.SUBCKT HALF_DIV IN OUT GND
+R1 IN OUT 1k
+R2 OUT GND 1k
+.ENDS
+`;
+    const vin = makeComp('v1', 'DC_VOLTAGE', 100, 200, 'V_1', '5V');
+    const rPullDown = makeComp('r_pd', 'RESISTOR', 420, 260, 'R_pd', '10k');
+    const u1 = makeComp('u1', 'IC_GENERIC', 260, 200, 'U_1', 'HALF_DIV', {
+      icPins: [
+        { id: 'in', name: 'IN', side: 'left' },
+        { id: 'out', name: 'OUT', side: 'right' },
+        { id: 'gnd', name: 'GND', side: 'bottom' },
+      ],
+      spiceSubckt: subckt,
+      spiceSubcktName: 'HALF_DIV',
+      spicePinMap: ['in', 'out', 'gnd'],
+    });
+    const gnd = makeComp('g1', 'GND', 100, 340, 'GND', '');
+
+    const makeSheet = (icComp: ComponentInstance): SheetDocument => ({
+      id: 's_reset',
+      name: 'SPICE Reset Test',
+      components: [vin, rPullDown, icComp, gnd],
+      wires: [
+        wireBetween('w1', vin, 'pos', icComp, 'in'),
+        wireBetween('w2', icComp, 'out', rPullDown, '1'),
+        wireBetween('w3', rPullDown, '2', gnd, 'gnd'),
+        wireBetween('w4', icComp, 'gnd', gnd, 'gnd'),
+        wireBetween('w5', vin, 'neg', gnd, 'gnd'),
+      ],
+    });
+
+    // With SPICE model attached -> output voltage is non-zero (~2.38V)
+    const dcActive = solveDcOperatingPoint(makeSheet(u1));
+    expect(dcActive.ok).toBe(true);
+    const outNodeActive = dcActive.netlist.pinToNode.get('u1:out')!;
+    expect(dcActive.nodeVoltages[outNodeActive]).toBeGreaterThan(2.0);
+
+    // Clearing the textarea clears ALL SPICE metadata (spiceSubckt, spiceSubcktName, spicePinMap)
+    const emptyPatch = buildSpiceTextareaPropsPatch('   \n  ');
+    expect(emptyPatch.spiceSubckt).toBeUndefined();
+    expect(emptyPatch.spiceSubcktName).toBeUndefined();
+    expect(emptyPatch.spicePinMap).toBeUndefined();
+
+    const u1Cleared: ComponentInstance = { ...u1, props: { ...u1.props, ...emptyPatch } };
+    const dcCleared = solveDcOperatingPoint(makeSheet(u1Cleared));
+    expect(dcCleared.ok).toBe(true);
+    const outNodeCleared = dcCleared.netlist.pinToNode.get('u1:out')!;
+    // Back to Hi-Z open-circuit: pulled down to 0V with zero conduction through IC
+    expect(dcCleared.nodeVoltages[outNodeCleared]).toBeCloseTo(0, 6);
+
+    // Explicit reset helper also wipes all SPICE fields cleanly
+    const resetPatch = resetGenericIcSpiceProps();
+    const u1Reset: ComponentInstance = { ...u1, props: { ...u1.props, ...resetPatch } };
+    expect(u1Reset.props.spiceSubckt).toBeUndefined();
+    expect(u1Reset.props.spiceSubcktName).toBeUndefined();
+    expect(u1Reset.props.spicePinMap).toBeUndefined();
+    const dcReset = solveDcOperatingPoint(makeSheet(u1Reset));
+    expect(dcReset.ok).toBe(true);
+    const outNodeReset = dcReset.netlist.pinToNode.get('u1:out')!;
+    expect(dcReset.nodeVoltages[outNodeReset]).toBeCloseTo(0, 6);
   });
 });

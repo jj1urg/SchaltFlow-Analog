@@ -767,3 +767,38 @@ export function expandSpiceSubcktToNetlist(
 
   return true;
 }
+
+export interface GenericIcSpicePropsReset {
+  spiceSubckt: undefined;
+  spiceSubcktName: undefined;
+  spicePinMap: undefined;
+}
+
+/**
+ * Return a `ComponentProps` patch that completely detaches any custom SPICE
+ * `.SUBCKT` model / port mapping so `IC_GENERIC` returns cleanly to open-circuit
+ * Hi-Z (`R = ∞`) behavior during simulation.
+ */
+export function resetGenericIcSpiceProps(): GenericIcSpicePropsReset {
+  return {
+    spiceSubckt: undefined,
+    spiceSubcktName: undefined,
+    spicePinMap: undefined,
+  };
+}
+
+/**
+ * Build the `ComponentProps` patch when editing the SPICE model textarea.
+ * Clearing the textarea (empty or whitespace-only) resets all SPICE metadata
+ * back to Hi-Z so no stale `spiceSubcktName` or `spicePinMap` remains.
+ */
+export function buildSpiceTextareaPropsPatch(rawText: string): {
+  spiceSubckt: string | undefined;
+  spiceSubcktName?: undefined;
+  spicePinMap?: undefined;
+} {
+  if (!rawText.trim()) {
+    return resetGenericIcSpiceProps();
+  }
+  return { spiceSubckt: rawText };
+}
