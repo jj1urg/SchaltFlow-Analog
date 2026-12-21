@@ -116,7 +116,11 @@ export const App: React.FC = () => {
   const pristineBlankFpRef = useRef<string | null>(null);
 
   const sim = useAnalogSimulation(activeSheet);
-  const [simDockHeight, setSimDockHeight] = useState(248);
+  const [simDockHeight, setSimDockHeight] = useState(() =>
+    typeof window !== 'undefined'
+      ? Math.max(240, Math.min(540, Math.round(window.innerHeight * 0.4)))
+      : 320,
+  );
   const simDockResizeRef = useRef<{ startY: number; startH: number } | null>(null);
 
   const startSimDockResize = (e: React.MouseEvent) => {
@@ -125,7 +129,7 @@ export const App: React.FC = () => {
     const onMove = (ev: MouseEvent) => {
       const drag = simDockResizeRef.current;
       if (!drag) return;
-      const maxH = Math.max(220, Math.round(window.innerHeight * 0.56));
+      const maxH = Math.max(260, Math.round(window.innerHeight * 0.65));
       const nextH = Math.max(168, Math.min(maxH, drag.startH + (drag.startY - ev.clientY)));
       setSimDockHeight(nextH);
     };

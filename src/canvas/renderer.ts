@@ -2,6 +2,7 @@ import { getComponentBounds, getComponentPins, getPinWorldPos, GRID_SIZE } from 
 import { computeComponentLabels } from '../core/labelLayout';
 import { layoutMathLabel } from '../core/mathLabel';
 import { findWireCrossings, findWireJunctions } from '../core/routing';
+import { mapVoltageToColor } from '../core/heatmap';
 import { formatEngineeringValue } from '../core/solver';
 import { buildConnectedPinMap, buildSymbolPrimitives, SymbolPrimitive } from '../core/symbols';
 import type { SimOverlayData } from '../store/useAnalogSimulation';
@@ -495,31 +496,6 @@ export interface CanvasRenderState {
   ghostComponent: ComponentInstance | null;
   replaceTargetId: string | null;
   simOverlay?: SimOverlayData | null;
-}
-
-function mapVoltageToColor(v: number, maxAbs: number, theme: CanvasTheme): string {
-  const norm = Math.max(-1, Math.min(1, v / Math.max(0.5, maxAbs)));
-  if (Math.abs(v) < 1e-4) {
-    return theme === 'paper' ? '#16a34a' : '#22c55e';
-  }
-  if (norm > 0) {
-    // 0 -> green (#22c55e), +0.5 -> amber (#f59e0b), +1 -> red (#ef4444)
-    return norm > 0.55
-      ? theme === 'paper'
-        ? '#dc2626'
-        : '#f87171'
-      : theme === 'paper'
-        ? '#d97706'
-        : '#fbbf24';
-  }
-  // negative -> cool sky / blue
-  return norm < -0.55
-    ? theme === 'paper'
-      ? '#2563eb'
-      : '#60a5fa'
-    : theme === 'paper'
-      ? '#0284c7'
-      : '#38bdf8';
 }
 
 export function renderSchematicCanvas(

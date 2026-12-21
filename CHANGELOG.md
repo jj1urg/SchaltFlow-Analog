@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-21 — v0.14-r0.0 電位ヒートマップ凡例追加・トラックパッド自動判別修正・解析パネル初期高さ調整
+
+### 実施内容
+
+- **トラックパッド／マウス自動判別の誤ズーム修正** (`src/core/wheelInput.ts`, `src/components/SchematicCanvas.tsx`, `tests/canvas_ux_heatmap.test.ts`):
+  - 650 ms スティッキーなトラックパッドジェスチャ窓と離散マウスホイール刻み判定を導入し、トラックパッドでまっすぐ上下に速くパンした際に拡大縮小が混入する不具合を解消しました。
+- **解析時の電位ヒートマップ凡例（カラーバー＋5点電圧軸）追加** (`src/core/heatmap.ts`, `src/canvas/renderer.ts`, `src/components/SchematicCanvas.tsx`, `src/styles.css`, `tests/canvas_ux_heatmap.test.ts`):
+  - 配線着色（`mapVoltageToColor`）と凡例バーを同一の連続 5 アンカー補間スケールへ統一し、解析モードでヒートマップ有効時にキャンバス右上へカラーバーと電圧目盛り軸を表示するようにしました（ダーク／白紙ペーパー両テーマ対応）。
+- **解析シミュレーションパネルの初期高さ調整** (`src/App.tsx`):
+  - `simDockHeight` の初期値を画面高さの約 40%（240〜540 px）とし、ドラッグ上限も 65% へ拡張しました。
+
 ## 2026-12-20 — v0.13-r0.1 PWA アプリ名統一（`SchaltFlow Analog`）＆ SEO / AI 検索メタデータ追加
 
 ### 実施内容

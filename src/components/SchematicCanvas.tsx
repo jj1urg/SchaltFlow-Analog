@@ -30,6 +30,7 @@ import {
   snapToGrid,
   STANDARD_LABELS,
 } from '../core/catalog';
+import { buildVoltageHeatmapLegend } from '../core/heatmap';
 import {
   dragWireSegment,
   dragWireWaypoint,
@@ -48,6 +49,7 @@ import {
   SheetDocument,
   Wire,
 } from '../core/types';
+import { classifyWheelGesture } from '../core/wheelInput';
 import type { SimOverlayData } from '../store/useAnalogSimulation';
 import { DragComponentPayload } from './ComponentPalette';
 import { ContextMenuState } from './ContextMenu';
@@ -624,6 +626,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       inertiaRaf = window.requestAnimationFrame(tick);
     };
 
+    let lastTrackpadTs = -Infinity;
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       stopInertia(false);
@@ -631,16 +635,24 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const mode = touchCtxRef.current.project.settings.inputMode;
+      const now = performance.now();
 
-      const looksLikeTrackpad =
-        Math.abs(e.deltaX) > 0 ||
-        (e.deltaMode === 0 && Math.abs(e.deltaY) < 40 && !Number.isInteger(e.deltaY / 100));
-      const isZoom =
-        e.ctrlKey || e.metaKey || mode === 'mouse' || (mode === 'auto' && !looksLikeTrackpad);
+      const gesture = classifyWheelGesture({
+        mode,
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaMode: e.deltaMode,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        now,
+        lastTrackpadTs,
+      });
+      lastTrackpadTs = gesture.nextLastTrackpadTs;
 
-      if (isZoom) {
+      if (gesture.action === 'zoom') {
         clearWheelInertia();
-        const factor = e.ctrlKey ? Math.exp(-e.deltaY * 0.01) : e.deltaY < 0 ? 1.12 : 1 / 1.12;
+        const factor = gesture.zoomFactor ?? 1;
         scheduleVpUpdate((cur) => {
           const nextZoom = Math.max(0.2, Math.min(4.5, cur.zoom * factor));
           const ratio = nextZoom / cur.zoom;
@@ -651,9 +663,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           };
         });
       } else {
-        const dx = -e.deltaX;
-        const dy = -e.deltaY;
-        const now = performance.now();
+        const dx = gesture.panDx ?? 0;
+        const dy = gesture.panDy ?? 0;
         wheelSamples.push({ dx, dy, t: now });
         if (wheelSamples.length > 10) wheelSamples.shift();
         scheduleVpUpdate((cur) => ({ ...cur, x: cur.x + dx, y: cur.y + dy }));
@@ -1746,6 +1757,10 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   };
 
   const inputMode = project.settings.inputMode;
+  const heatmapLegend =
+    simOverlay?.active && simOverlay.showVoltageColors
+      ? buildVoltageHeatmapLegend(simOverlay.maxAbsVoltage, project.settings.canvasTheme)
+      : null;
 
   return (
     <div
@@ -1809,6 +1824,44 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       {/* Replace Target Banner */}
       {replaceTargetId && (
         <div className="wiring-banner amber">ドロップでパーツ差し替え（接続配線を維持）</div>
+      )}
+
+      {/* Voltage Heatmap Color Bar & Axis Legend (Simulation mode) */}
+      {heatmapLegend && (
+        <div
+          className={`voltage-heatmap-legend ${project.settings.canvasTheme === 'paper' ? 'paper' : 'dark'}`}
+          role="region"
+          aria-label="電位ヒートマップ凡例"
+        >
+          <div className="heatmap-legend-head">
+            <span className="heatmap-legend-title">電位ヒートマップ</span>
+            <span className="heatmap-legend-unit">
+              {heatmapLegend.ticks[0].label} 〜 {heatmapLegend.ticks[4].label}
+            </span>
+          </div>
+          <div className="heatmap-bar-wrap">
+            <div className="heatmap-bar" style={{ background: heatmapLegend.gradientCss }} />
+            <div className="heatmap-ticks-marks" aria-hidden="true">
+              {heatmapLegend.ticks.map((tk) => (
+                <span
+                  key={tk.positionPct}
+                  className={`heatmap-tick-mark ${tk.voltage === 0 ? 'zero' : ''}`}
+                  style={{ left: `${tk.positionPct}%` }}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="heatmap-axis-labels">
+            {heatmapLegend.ticks.map((tk, idx) => (
+              <span
+                key={tk.positionPct}
+                className={`heatmap-axis-label ${idx === 0 ? 'start' : idx === heatmapLegend.ticks.length - 1 ? 'end' : idx === 2 ? 'zero' : 'mid'}`}
+              >
+                {tk.label}
+              </span>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Floating Bottom Status & Zoom Controls (LogicFlow-aligned) */}
