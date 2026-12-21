@@ -1,4 +1,4 @@
-import { getComponentPins, getPinWorldPos } from './catalog';
+import { computeGenericIcLayout, getComponentPins, getPinWorldPos } from './catalog';
 import { ComponentInstance, Point, SheetDocument, SumPortSign, SymbolStandard } from './types';
 
 /**
@@ -1039,6 +1039,121 @@ export function buildSymbolPrimitives(
         close: true,
         fill: 'bg',
       });
+      break;
+    }
+
+    case 'IC_GENERIC': {
+      const { halfW, halfH, pins } = computeGenericIcLayout(comp);
+      // Pin leads from body wall to 20px-grid pin tip
+      for (const p of pins) {
+        if (p.side === 'left') {
+          prims.push({ kind: 'line', x1: p.dx, y1: p.dy, x2: -halfW, y2: p.dy });
+        } else if (p.side === 'right') {
+          prims.push({ kind: 'line', x1: halfW, y1: p.dy, x2: p.dx, y2: p.dy });
+        } else if (p.side === 'top') {
+          prims.push({ kind: 'line', x1: p.dx, y1: p.dy, x2: p.dx, y2: -halfH });
+        } else {
+          prims.push({ kind: 'line', x1: p.dx, y1: halfH, x2: p.dx, y2: p.dy });
+        }
+      }
+      // Rectangular IC body
+      prims.push({
+        kind: 'rect',
+        x: -halfW,
+        y: -halfH,
+        w: halfW * 2,
+        h: halfH * 2,
+        fill: 'bg',
+      });
+      // Pin labels inside body + optional pin numbers just outside wall
+      for (const p of pins) {
+        if (p.name) {
+          if (p.side === 'left') {
+            prims.push({
+              kind: 'text',
+              x: -halfW + 5,
+              y: p.dy,
+              text: p.name,
+              fontSize: 9.5,
+              align: 'left',
+              keepUpright: true,
+            });
+          } else if (p.side === 'right') {
+            prims.push({
+              kind: 'text',
+              x: halfW - 5,
+              y: p.dy,
+              text: p.name,
+              fontSize: 9.5,
+              align: 'right',
+              keepUpright: true,
+            });
+          } else if (p.side === 'top') {
+            prims.push({
+              kind: 'text',
+              x: p.dx,
+              y: -halfH + 9,
+              text: p.name,
+              fontSize: 9,
+              align: 'center',
+              keepUpright: true,
+            });
+          } else {
+            prims.push({
+              kind: 'text',
+              x: p.dx,
+              y: halfH - 9,
+              text: p.name,
+              fontSize: 9,
+              align: 'center',
+              keepUpright: true,
+            });
+          }
+        }
+        if (p.number) {
+          if (p.side === 'left') {
+            prims.push({
+              kind: 'text',
+              x: -halfW - 5,
+              y: p.dy - 6,
+              text: p.number,
+              fontSize: 8,
+              align: 'right',
+              keepUpright: true,
+            });
+          } else if (p.side === 'right') {
+            prims.push({
+              kind: 'text',
+              x: halfW + 5,
+              y: p.dy - 6,
+              text: p.number,
+              fontSize: 8,
+              align: 'left',
+              keepUpright: true,
+            });
+          } else if (p.side === 'top') {
+            prims.push({
+              kind: 'text',
+              x: p.dx + 6,
+              y: -halfH - 6,
+              text: p.number,
+              fontSize: 8,
+              align: 'left',
+              keepUpright: true,
+            });
+          } else {
+            prims.push({
+              kind: 'text',
+              x: p.dx + 6,
+              y: halfH + 7,
+              text: p.number,
+              fontSize: 8,
+              align: 'left',
+              keepUpright: true,
+            });
+          }
+        }
+      }
       break;
     }
 

@@ -317,6 +317,10 @@ function emitComponentTikz(
     }
     case 'RTL_REG':
       return `  \\node[flipflop D] (${comp.id}) at ${pt({ x: comp.x, y: comp.y })} {${label}};`;
+    case 'IC_GENERIC': {
+      const title = val || label || 'IC';
+      return `  \\node[draw, rectangle, minimum width=2.2cm, minimum height=2.2cm] (${comp.id}) at ${pt({ x: comp.x, y: comp.y })} {${title}};`;
+    }
     case 'CTRL_BLOCK':
     case 'CTRL_INTEGRATOR':
     case 'CTRL_SATURATION':

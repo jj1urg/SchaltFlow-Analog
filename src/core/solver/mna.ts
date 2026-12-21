@@ -135,6 +135,7 @@ function assignBranches(elements: NetlistElement[], nodeCount: number): BranchIn
     if (
       el.kind === 'vsource' ||
       el.kind === 'inductor' ||
+      el.kind === 'vcvs' ||
       el.kind === 'opamp' ||
       el.kind === 'ctrl_sum' ||
       el.kind === 'ctrl_tf' ||
@@ -475,6 +476,27 @@ function solveDcRaw(
               ? sourceOverride.value
               : evalSourceValue(el.excitation, 0, true);
           stampCurrentReal(b, el.nPos, el.nNeg, cur);
+          break;
+        }
+        case 'vcvs': {
+          const bi = elementBranch.get(el)!;
+          if (el.nPos > 0) {
+            A[el.nPos - 1][bi] += 1;
+            A[bi][el.nPos - 1] += 1;
+          }
+          if (el.nNeg > 0) {
+            A[el.nNeg - 1][bi] -= 1;
+            A[bi][el.nNeg - 1] -= 1;
+          }
+          if (el.nCtrlPos > 0) A[bi][el.nCtrlPos - 1] -= el.gain;
+          if (el.nCtrlNeg > 0) A[bi][el.nCtrlNeg - 1] += el.gain;
+          break;
+        }
+        case 'vccs': {
+          addMatReal(A, el.nPos, el.nCtrlPos, el.gm);
+          addMatReal(A, el.nPos, el.nCtrlNeg, -el.gm);
+          addMatReal(A, el.nNeg, el.nCtrlPos, -el.gm);
+          addMatReal(A, el.nNeg, el.nCtrlNeg, el.gm);
           break;
         }
         case 'opamp': {
@@ -822,6 +844,31 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
           if (el.nNeg > 0) b[el.nNeg - 1] = cSub(b[el.nNeg - 1], phasor);
           break;
         }
+        case 'vcvs': {
+          const bi = elementBranch.get(el)!;
+          if (el.nPos > 0) {
+            A[el.nPos - 1][bi] = cAdd(A[el.nPos - 1][bi], { re: 1, im: 0 });
+            A[bi][el.nPos - 1] = cAdd(A[bi][el.nPos - 1], { re: 1, im: 0 });
+          }
+          if (el.nNeg > 0) {
+            A[el.nNeg - 1][bi] = cSub(A[el.nNeg - 1][bi], { re: 1, im: 0 });
+            A[bi][el.nNeg - 1] = cSub(A[bi][el.nNeg - 1], { re: 1, im: 0 });
+          }
+          if (el.nCtrlPos > 0) {
+            A[bi][el.nCtrlPos - 1] = cSub(A[bi][el.nCtrlPos - 1], { re: el.gain, im: 0 });
+          }
+          if (el.nCtrlNeg > 0) {
+            A[bi][el.nCtrlNeg - 1] = cAdd(A[bi][el.nCtrlNeg - 1], { re: el.gain, im: 0 });
+          }
+          break;
+        }
+        case 'vccs': {
+          addMatComplex(A, el.nPos, el.nCtrlPos, el.gm);
+          addMatComplex(A, el.nPos, el.nCtrlNeg, -el.gm);
+          addMatComplex(A, el.nNeg, el.nCtrlPos, -el.gm);
+          addMatComplex(A, el.nNeg, el.nCtrlNeg, el.gm);
+          break;
+        }
         case 'opamp': {
           const bi = elementBranch.get(el)!;
           let gEff = el.gain;
@@ -1089,6 +1136,27 @@ export function solveTransientAnalysis(
           case 'isource': {
             const cur = evalSourceValue(el.excitation, t, false);
             stampCurrentReal(b, el.nPos, el.nNeg, cur);
+            break;
+          }
+          case 'vcvs': {
+            const bi = elementBranch.get(el)!;
+            if (el.nPos > 0) {
+              A[el.nPos - 1][bi] += 1;
+              A[bi][el.nPos - 1] += 1;
+            }
+            if (el.nNeg > 0) {
+              A[el.nNeg - 1][bi] -= 1;
+              A[bi][el.nNeg - 1] -= 1;
+            }
+            if (el.nCtrlPos > 0) A[bi][el.nCtrlPos - 1] -= el.gain;
+            if (el.nCtrlNeg > 0) A[bi][el.nCtrlNeg - 1] += el.gain;
+            break;
+          }
+          case 'vccs': {
+            addMatReal(A, el.nPos, el.nCtrlPos, el.gm);
+            addMatReal(A, el.nPos, el.nCtrlNeg, -el.gm);
+            addMatReal(A, el.nNeg, el.nCtrlPos, -el.gm);
+            addMatReal(A, el.nNeg, el.nCtrlNeg, el.gm);
             break;
           }
           case 'opamp': {

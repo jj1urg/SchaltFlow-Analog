@@ -213,6 +213,10 @@ function emitComponentTypst(comp: ComponentInstance, pt: (p: Point) => string): 
       return `  content(${pt({ x: comp.x, y: comp.y })}, box(stroke: 0.8pt, inset: 6pt)[MUX ${comp.props.muxInputs === 4 ? '4:1' : '2:1'}]) // RTL MUX`;
     case 'RTL_REG':
       return `  content(${pt({ x: comp.x, y: comp.y })}, box(stroke: 0.8pt, inset: 6pt)[D-FF]) // RTL register`;
+    case 'IC_GENERIC': {
+      const title = valContent !== 'none' ? valContent.slice(1, -1) : comp.refDes || 'IC';
+      return `  content(${pt({ x: comp.x, y: comp.y })}, box(stroke: 0.8pt, inset: 8pt)[${title}]) // Generic IC`;
+    }
     case 'POTENTIOMETER':
       return `  potentiometer("${comp.id}", ${pt(pinPos('1'))}, ${pt(pinPos('2'))}${buildTypstLabelArg(comp)})`;
     default:

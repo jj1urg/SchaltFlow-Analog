@@ -4,6 +4,7 @@ import {
   ComponentProps,
   ComponentSubcategory,
   ComponentType,
+  CustomIcPinSpec,
   PinDef,
   PinSide,
   Point,
@@ -11,6 +12,123 @@ import {
   Rotation,
   SymbolStandard,
 } from './types';
+
+export const DEFAULT_IC_PINS: CustomIcPinSpec[] = [
+  { id: 'p1', name: 'IN', number: '1', side: 'left' },
+  { id: 'p2', name: 'GND', number: '2', side: 'left' },
+  { id: 'p3', name: 'OUT', number: '3', side: 'right' },
+  { id: 'p4', name: 'VCC', number: '4', side: 'right' },
+];
+
+function computeIcGridOffsets(count: number): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [0];
+  if (count % 2 === 1) {
+    const half = (count - 1) / 2;
+    return Array.from({ length: count }, (_, i) => (i - half) * 20);
+  }
+  const half = count / 2;
+  const out: number[] = [];
+  for (let i = -half; i <= half; i++) {
+    if (i !== 0) out.push(i * 20);
+  }
+  return out;
+}
+
+export interface GenericIcLayout {
+  halfW: number;
+  halfH: number;
+  pins: (PinDef & { number?: string })[];
+}
+
+/** Compute symmetric, 20px-grid-aligned body box & pin coordinates for `IC_GENERIC`. */
+export function computeGenericIcLayout(comp: ComponentInstance): GenericIcLayout {
+  const specs =
+    comp.props.icPins && comp.props.icPins.length > 0 ? comp.props.icPins : DEFAULT_IC_PINS;
+  const bySide: Record<PinSide, CustomIcPinSpec[]> = {
+    left: [],
+    right: [],
+    top: [],
+    bottom: [],
+  };
+  for (const s of specs) {
+    bySide[s.side]?.push(s);
+  }
+
+  const leftOff = computeIcGridOffsets(bySide.left.length);
+  const rightOff = computeIcGridOffsets(bySide.right.length);
+  const topOff = computeIcGridOffsets(bySide.top.length);
+  const bottomOff = computeIcGridOffsets(bySide.bottom.length);
+
+  const maxAbsLR = Math.max(
+    0,
+    ...leftOff.map((v) => Math.abs(v)),
+    ...rightOff.map((v) => Math.abs(v)),
+  );
+  const maxAbsTB = Math.max(
+    0,
+    ...topOff.map((v) => Math.abs(v)),
+    ...bottomOff.map((v) => Math.abs(v)),
+  );
+
+  // Give extra horizontal breathing room when both left and right walls carry pin names
+  const autoMinHalfW = bySide.left.length > 0 && bySide.right.length > 0 ? 40 : 40;
+  const manualHalfW =
+    comp.props.icWidth && comp.props.icWidth > 0
+      ? Math.max(40, Math.round(comp.props.icWidth / 40) * 20)
+      : 0;
+  const manualHalfH =
+    comp.props.icHeight && comp.props.icHeight > 0
+      ? Math.max(40, Math.round(comp.props.icHeight / 40) * 20)
+      : 0;
+
+  const halfW = Math.max(autoMinHalfW, maxAbsTB + 20, manualHalfW);
+  const halfH = Math.max(40, maxAbsLR + 20, manualHalfH);
+
+  const pins: (PinDef & { number?: string })[] = [];
+  bySide.left.forEach((s, i) => {
+    pins.push({
+      id: s.id,
+      name: s.name,
+      number: s.number,
+      dx: -(halfW + 20),
+      dy: leftOff[i],
+      side: 'left',
+    });
+  });
+  bySide.right.forEach((s, i) => {
+    pins.push({
+      id: s.id,
+      name: s.name,
+      number: s.number,
+      dx: halfW + 20,
+      dy: rightOff[i],
+      side: 'right',
+    });
+  });
+  bySide.top.forEach((s, i) => {
+    pins.push({
+      id: s.id,
+      name: s.name,
+      number: s.number,
+      dx: topOff[i],
+      dy: -(halfH + 20),
+      side: 'top',
+    });
+  });
+  bySide.bottom.forEach((s, i) => {
+    pins.push({
+      id: s.id,
+      name: s.name,
+      number: s.number,
+      dx: bottomOff[i],
+      dy: halfH + 20,
+      side: 'bottom',
+    });
+  });
+
+  return { halfW, halfH, pins };
+}
 
 export const GRID_SIZE = 20;
 
@@ -927,6 +1045,30 @@ export const COMPONENT_CATALOG: Record<ComponentType, CatalogEntry> = {
     defaultProps: { showRefDes: true, showValue: false, labelPosition: 'top' },
     isTwoTerminal: true,
   },
+  IC_GENERIC: {
+    type: 'IC_GENERIC',
+    name: '汎用 IC / SPICE モデル',
+    shortName: 'IC',
+    category: 'analog_ic',
+    subcategory: 'amplifiers',
+    description:
+      '自由ピン配置の矩形 IC シンボル（未設定時は開放 R=∞、SPICE .SUBCKT 読込で解析対応）',
+    width: 120,
+    height: 120,
+    refPrefix: 'U',
+    defaultValue: 'IC',
+    defaultProps: {
+      showRefDes: true,
+      showValue: true,
+      labelPosition: 'top',
+      icPins: [
+        { id: 'p1', name: 'IN', number: '1', side: 'left' },
+        { id: 'p2', name: 'GND', number: '2', side: 'left' },
+        { id: 'p3', name: 'OUT', number: '3', side: 'right' },
+        { id: 'p4', name: 'VCC', number: '4', side: 'right' },
+      ],
+    },
+  },
   VOLTMETER: {
     type: 'VOLTMETER',
     name: '電圧計 (Voltmeter)',
@@ -1554,6 +1696,14 @@ export function getComponentPins(comp: ComponentInstance): PinDef[] {
       }
       return pins;
     }
+    case 'IC_GENERIC':
+      return computeGenericIcLayout(comp).pins.map(({ id, name, dx, dy, side }) => ({
+        id,
+        name,
+        dx,
+        dy,
+        side,
+      }));
     case 'PORT':
     case 'NET_LABEL':
     case 'TEST_POINT':
@@ -1623,6 +1773,10 @@ export function getComponentBodySize(comp: ComponentInstance): { width: number; 
   }
   if (comp.type === 'RTL_MUX' && comp.props.muxInputs === 4) {
     return { width: 80, height: 120 };
+  }
+  if (comp.type === 'IC_GENERIC') {
+    const { halfW, halfH } = computeGenericIcLayout(comp);
+    return { width: (halfW + 20) * 2, height: (halfH + 20) * 2 };
   }
   return { width: entry.width, height: entry.height };
 }

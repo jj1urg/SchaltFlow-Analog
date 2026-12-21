@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-21 — v0.15-r0.0 汎用 IC パッケージ素子（自由ピン配置）＆ SPICE `.SUBCKT` カスタムモデル読込対応
+
+### 実施内容
+
+- **汎用 IC パッケージ素子 `IC_GENERIC` の追加** (`src/core/types.ts`, `src/core/catalog.ts`, `src/core/symbols.ts`, `src/core/exporters/{circuitikz,typst}.ts`):
+  - アナログ IC・計器パレットに自由ピン配置可能な矩形 IC シンボル（左/右/上/下 4 辺、ピン名・ピン番号、20px グリッド完全整列、本体サイズ自動／手動調整）を追加しました。
+  - SVG / PNG / `CircuiTikZ` / Typst 出力に対応し、SPICE モデル未設定時はシミュレーション上「開放 ($R = \infty$)」として周辺回路をそのまま解析できます。
+- **SPICE `.SUBCKT` パーサー＆MNA 展開エンジン** (`src/core/solver/spiceSubckt.ts`, `src/core/solver/{types,mna,netlist,index}.ts`, `tests/generic_ic_spice.test.ts`):
+  - `.SUBCKT ... .ENDS`・`.MODEL`（`D`, `NPN`, `PNP`, `NMOS`, `PMOS`）・`.PARAM`・`+` 継続行・SPICE 接尾辞（`1m` / `1meg` 等）および代表素子 `R, C, L, V, I, E (VCVS), G (VCCS), D, Q, M, X (ネスト展開)` を既存 MNA ソルバ（DC / AC / 過渡）へ展開できるようにしました（未対応の独自ビヘイビア行は警告付きで安全にスキップ）。
+- **インスペクタ UI** (`src/components/InspectorPanel.tsx`, `src/styles.css`):
+  - IC サイズ設定、ピン追加・削除・順序変更・配置辺切替、SPICE ファイル読込（`.lib`/`.sub`/`.mod`/`.cir`）・テキスト貼付・複数 `.SUBCKT` 選択・ポートからのピン自動生成・ポート対応マッピングを追加しました。
+
 ## 2026-12-21 — v0.14-r0.0 電位ヒートマップ凡例追加・トラックパッド自動判別修正・解析パネル初期高さ調整
 
 ### 実施内容

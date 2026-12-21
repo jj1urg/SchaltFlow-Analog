@@ -2,6 +2,7 @@ import { getComponentPins, getPinWorldPos } from '../catalog';
 import { formatPlainMathLabel } from '../mathLabel';
 import { ComponentInstance, Point, SheetDocument, SumPortSign } from '../types';
 import { LogicGateOp, parseCoeffList, parseTransferFunction, TransferFunction } from './control';
+import { expandSpiceSubcktToNetlist, parseSpiceLibrary } from './spiceSubckt';
 import { ExtractedNetlist, NetlistElement, SimDiagnostic, SourceExcitation } from './types';
 import { parseEngineeringValue } from './valueParser';
 
@@ -318,7 +319,7 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
     }
   }
 
-  const nodeCount = nextNodeId - 1;
+  let nodeCount = nextNodeId - 1;
   for (let nid = 1; nid <= nodeCount; nid++) {
     if (!nodeLabels[nid]) nodeLabels[nid] = `N${nid}`;
   }
@@ -816,6 +817,61 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
           satMin,
           satMax,
         });
+        break;
+      }
+
+      case 'IC_GENERIC': {
+        const subcktText = comp.props.spiceSubckt?.trim();
+        if (!subcktText) {
+          // Open-circuit (R = infinity) when no SPICE model is attached — valid schematic IC!
+          break;
+        }
+        const lib = parseSpiceLibrary(subcktText);
+        for (const gw of lib.warnings) {
+          diagnostics.push({ severity: 'warning', componentId: comp.id, message: gw });
+        }
+        const compPins = getComponentPins(comp);
+        const pinMap = comp.props.spicePinMap;
+        const selectedSub = comp.props.spiceSubcktName
+          ? lib.subckts.find(
+              (s) => s.name.toUpperCase() === comp.props.spiceSubcktName!.toUpperCase(),
+            )
+          : lib.subckts[0];
+        if (!selectedSub) {
+          diagnostics.push({
+            severity: 'warning',
+            componentId: comp.id,
+            message: `素子 "${refDes}" の SPICE テキストに有効な .SUBCKT 定義が見つからないため開放（R = ∞）として扱いました。`,
+          });
+          break;
+        }
+        const extNodes = selectedSub.ports.map((portName, idx) => {
+          const mappedPinId = pinMap?.[idx];
+          const matchedPin =
+            (mappedPinId ? compPins.find((p) => p.id === mappedPinId) : undefined) ??
+            compPins.find((p) => p.name.toUpperCase() === portName.toUpperCase()) ??
+            compPins[idx];
+          return matchedPin ? pinNode(comp.id, matchedPin.id) : 0;
+        });
+        const subWarnings: string[] = [];
+        expandSpiceSubcktToNetlist(
+          lib,
+          selectedSub.name,
+          extNodes,
+          comp.id,
+          refDes || selectedSub.name,
+          (label) => {
+            const nid = ++nodeCount;
+            nodeLabels[nid] = label;
+            nodePositions[nid] = { x: comp.x, y: comp.y };
+            return nid;
+          },
+          elements,
+          subWarnings,
+        );
+        for (const sw of subWarnings) {
+          diagnostics.push({ severity: 'warning', componentId: comp.id, message: sw });
+        }
         break;
       }
 

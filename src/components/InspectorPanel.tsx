@@ -1,23 +1,34 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   FlipHorizontal2,
   FlipVertical2,
   PanelRight,
+  Plus,
   RefreshCw,
   RotateCw,
   Sliders,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { COMPONENT_CATALOG, getCompatibleReplacementTypes, STANDARD_LABELS } from '../core/catalog';
-import { formatEngineeringValue, parseEngineeringValue } from '../core/solver';
+import {
+  COMPONENT_CATALOG,
+  DEFAULT_IC_PINS,
+  getCompatibleReplacementTypes,
+  STANDARD_LABELS,
+} from '../core/catalog';
+import { formatEngineeringValue, parseEngineeringValue, parseSpiceLibrary } from '../core/solver';
 import {
   ComponentInstance,
   ComponentProps,
   ComponentSimParams,
   ComponentType,
+  CustomIcPinSpec,
   LabelPosition,
   MosfetCircleMode,
   MosfetStyle,
+  PinSide,
   PortSimMode,
   ProjectDocument,
   SheetDocument,
@@ -101,6 +112,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [activeMathField, setActiveMathField] = useState<'refDes' | 'value'>('value');
   const refDesInputRef = useRef<HTMLInputElement>(null);
   const valueInputRef = useRef<HTMLInputElement>(null);
+  const spiceFileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedComp =
     sheet && selectedComponentIds.size === 1
@@ -781,6 +793,386 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </select>
               </div>
             )}
+
+            {selectedComp.type === 'IC_GENERIC' &&
+              (() => {
+                const icPins: CustomIcPinSpec[] =
+                  selectedComp.props.icPins && selectedComp.props.icPins.length > 0
+                    ? selectedComp.props.icPins
+                    : DEFAULT_IC_PINS;
+                const spiceText = selectedComp.props.spiceSubckt ?? '';
+                const parsedLib = spiceText.trim() ? parseSpiceLibrary(spiceText) : null;
+                const activeSubckt = parsedLib
+                  ? ((selectedComp.props.spiceSubcktName
+                      ? parsedLib.subckts.find(
+                          (s) =>
+                            s.name.toUpperCase() ===
+                            selectedComp.props.spiceSubcktName!.toUpperCase(),
+                        )
+                      : undefined) ?? parsedLib.subckts[0])
+                  : undefined;
+
+                const updatePins = (nextPins: CustomIcPinSpec[]) => {
+                  onUpdateComponent(selectedComp.id, {}, { icPins: nextPins });
+                };
+
+                const movePin = (idx: number, delta: -1 | 1) => {
+                  const target = idx + delta;
+                  if (target < 0 || target >= icPins.length) return;
+                  const next = [...icPins];
+                  const [moved] = next.splice(idx, 1);
+                  next.splice(target, 0, moved);
+                  updatePins(next);
+                };
+
+                const addPin = () => {
+                  let n = icPins.length + 1;
+                  while (icPins.some((p) => p.id === `p${n}`)) n++;
+                  updatePins([
+                    ...icPins,
+                    { id: `p${n}`, name: `P${n}`, number: String(n), side: 'left' },
+                  ]);
+                };
+
+                const applySpicePortsToPins = () => {
+                  if (!activeSubckt || activeSubckt.ports.length === 0) return;
+                  const total = activeSubckt.ports.length;
+                  const leftCount = Math.ceil(total / 2);
+                  const generated: CustomIcPinSpec[] = activeSubckt.ports.map((portName, i) => ({
+                    id: `p${i + 1}`,
+                    name: portName,
+                    number: String(i + 1),
+                    side: i < leftCount ? 'left' : 'right',
+                  }));
+                  onUpdateComponent(
+                    selectedComp.id,
+                    { value: activeSubckt.name },
+                    {
+                      icPins: generated,
+                      spiceSubcktName: activeSubckt.name,
+                      spicePinMap: generated.map((p) => p.id),
+                    },
+                  );
+                };
+
+                const handleSpiceFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const text = typeof reader.result === 'string' ? reader.result : '';
+                    if (!text.trim()) return;
+                    const lib = parseSpiceLibrary(text);
+                    const first = lib.subckts[0];
+                    onUpdateComponent(selectedComp.id, first ? { value: first.name } : {}, {
+                      spiceSubckt: text,
+                      spiceSubcktName: first?.name,
+                      spicePinMap: undefined,
+                    });
+                  };
+                  reader.readAsText(file);
+                  e.target.value = '';
+                };
+
+                return (
+                  <>
+                    <div className="field-stack">
+                      <label>IC 本体サイズ (px)</label>
+                      <div className="sim-two-col">
+                        <label className="ic-size-label">
+                          <span>幅</span>
+                          <select
+                            className="select-input"
+                            value={selectedComp.props.icWidth ?? 0}
+                            onChange={(e) =>
+                              onUpdateComponent(
+                                selectedComp.id,
+                                {},
+                                { icWidth: Number(e.target.value) || undefined },
+                              )
+                            }
+                          >
+                            <option value={0}>自動</option>
+                            <option value={80}>80</option>
+                            <option value={120}>120</option>
+                            <option value={160}>160</option>
+                            <option value={200}>200</option>
+                            <option value={240}>240</option>
+                          </select>
+                        </label>
+                        <label className="ic-size-label">
+                          <span>高さ</span>
+                          <select
+                            className="select-input"
+                            value={selectedComp.props.icHeight ?? 0}
+                            onChange={(e) =>
+                              onUpdateComponent(
+                                selectedComp.id,
+                                {},
+                                { icHeight: Number(e.target.value) || undefined },
+                              )
+                            }
+                          >
+                            <option value={0}>自動</option>
+                            <option value={80}>80</option>
+                            <option value={120}>120</option>
+                            <option value={160}>160</option>
+                            <option value={200}>200</option>
+                            <option value={240}>240</option>
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="field-stack">
+                      <div className="ic-pin-hdr-row">
+                        <label>ピン配置 ({icPins.length})</label>
+                        <button
+                          type="button"
+                          className="ic-mini-btn"
+                          onClick={addPin}
+                          title="ピンを追加"
+                        >
+                          <Plus size={11} /> ピン追加
+                        </button>
+                      </div>
+                      <div className="ic-pin-list">
+                        {icPins.map((pin, idx) => (
+                          <div key={pin.id} className="ic-pin-row">
+                            <input
+                              type="text"
+                              className="ic-pin-num-input"
+                              value={pin.number ?? ''}
+                              placeholder="#"
+                              title="ピン番号（任意）"
+                              onChange={(e) => {
+                                const next = icPins.map((p, i) =>
+                                  i === idx ? { ...p, number: e.target.value } : p,
+                                );
+                                updatePins(next);
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="ic-pin-name-input"
+                              value={pin.name}
+                              placeholder="ピン名"
+                              onChange={(e) => {
+                                const next = icPins.map((p, i) =>
+                                  i === idx ? { ...p, name: e.target.value } : p,
+                                );
+                                updatePins(next);
+                              }}
+                            />
+                            <select
+                              className="ic-pin-side-select"
+                              value={pin.side}
+                              title="配置辺"
+                              onChange={(e) => {
+                                const next = icPins.map((p, i) =>
+                                  i === idx ? { ...p, side: e.target.value as PinSide } : p,
+                                );
+                                updatePins(next);
+                              }}
+                            >
+                              <option value="left">左</option>
+                              <option value="right">右</option>
+                              <option value="top">上</option>
+                              <option value="bottom">下</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="ic-pin-icon-btn"
+                              disabled={idx === 0}
+                              onClick={() => movePin(idx, -1)}
+                              title="上へ移動"
+                            >
+                              <ArrowUp size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ic-pin-icon-btn"
+                              disabled={idx === icPins.length - 1}
+                              onClick={() => movePin(idx, 1)}
+                              title="下へ移動"
+                            >
+                              <ArrowDown size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ic-pin-icon-btn danger"
+                              disabled={icPins.length <= 1}
+                              onClick={() => updatePins(icPins.filter((_, i) => i !== idx))}
+                              title="ピンを削除"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <details className="sim-inspector-box" open={Boolean(spiceText.trim())}>
+                      <summary>SPICE モデル (.SUBCKT / 任意)</summary>
+                      <div className="sim-inspector-body">
+                        <div className="sim-parsed-hint">
+                          {!spiceText.trim()
+                            ? '未設定：解析時は全ピン開放 (R = ∞) として扱われます。'
+                            : activeSubckt
+                              ? `読込済: ${activeSubckt.name} (${activeSubckt.ports.length}ポート / ${activeSubckt.elements.length}素子)`
+                              : '.SUBCKT 定義が見つかりません（開放 R = ∞ 扱い）'}
+                        </div>
+
+                        <div className="ic-spice-actions">
+                          <input
+                            ref={spiceFileInputRef}
+                            type="file"
+                            accept=".lib,.sub,.mod,.cir,.sp,.spice,.txt"
+                            style={{ display: 'none' }}
+                            onChange={handleSpiceFileUpload}
+                          />
+                          <button
+                            type="button"
+                            className="ic-mini-btn"
+                            onClick={() => spiceFileInputRef.current?.click()}
+                            title="SPICE .lib / .sub / .mod / .cir ファイルを読み込む"
+                          >
+                            <Upload size={11} /> ファイル読込
+                          </button>
+                          {activeSubckt && (
+                            <button
+                              type="button"
+                              className="ic-mini-btn"
+                              onClick={applySpicePortsToPins}
+                              title=".SUBCKT のポート定義から IC ピンを自動生成"
+                            >
+                              ポートからピン生成
+                            </button>
+                          )}
+                          {spiceText.trim() && (
+                            <button
+                              type="button"
+                              className="ic-mini-btn danger"
+                              onClick={() =>
+                                onUpdateComponent(
+                                  selectedComp.id,
+                                  {},
+                                  {
+                                    spiceSubckt: undefined,
+                                    spiceSubcktName: undefined,
+                                    spicePinMap: undefined,
+                                  },
+                                )
+                              }
+                            >
+                              クリア
+                            </button>
+                          )}
+                        </div>
+
+                        {parsedLib && parsedLib.subckts.length > 1 && (
+                          <label className="ic-size-label">
+                            <span>使用 .SUBCKT</span>
+                            <select
+                              className="select-input"
+                              value={activeSubckt?.name ?? ''}
+                              onChange={(e) =>
+                                onUpdateComponent(
+                                  selectedComp.id,
+                                  { value: e.target.value },
+                                  { spiceSubcktName: e.target.value, spicePinMap: undefined },
+                                )
+                              }
+                            >
+                              {parsedLib.subckts.map((s) => (
+                                <option key={s.name} value={s.name}>
+                                  {s.name} ({s.ports.length}P)
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+
+                        <textarea
+                          className="ic-spice-textarea"
+                          rows={5}
+                          spellCheck={false}
+                          placeholder={
+                            '.SUBCKT MY_IC IN OUT GND\nR1 IN OUT 1k\nC1 OUT GND 1u\n.ENDS'
+                          }
+                          value={spiceText}
+                          onChange={(e) =>
+                            onUpdateComponent(
+                              selectedComp.id,
+                              {},
+                              { spiceSubckt: e.target.value || undefined },
+                            )
+                          }
+                        />
+
+                        {activeSubckt && activeSubckt.ports.length > 0 && (
+                          <div className="ic-spice-map">
+                            <span className="ic-spice-map-hdr">SPICE ポート対応</span>
+                            {activeSubckt.ports.map((portName, pIdx) => {
+                              const currentPinId =
+                                selectedComp.props.spicePinMap?.[pIdx] ??
+                                icPins.find((p) => p.name.toUpperCase() === portName.toUpperCase())
+                                  ?.id ??
+                                icPins[pIdx]?.id ??
+                                '';
+                              return (
+                                <div key={`${portName}-${pIdx}`} className="ic-spice-map-row">
+                                  <span className="ic-spice-port-name">
+                                    {pIdx + 1}. {portName}
+                                  </span>
+                                  <select
+                                    className="ic-pin-side-select"
+                                    value={currentPinId}
+                                    onChange={(e) => {
+                                      const nextMap = activeSubckt.ports.map((pn, i) => {
+                                        if (i === pIdx) return e.target.value;
+                                        return (
+                                          selectedComp.props.spicePinMap?.[i] ??
+                                          icPins.find(
+                                            (p) => p.name.toUpperCase() === pn.toUpperCase(),
+                                          )?.id ??
+                                          icPins[i]?.id ??
+                                          ''
+                                        );
+                                      });
+                                      onUpdateComponent(
+                                        selectedComp.id,
+                                        {},
+                                        { spicePinMap: nextMap },
+                                      );
+                                    }}
+                                  >
+                                    <option value="">(未接続)</option>
+                                    {icPins.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.number ? `#${p.number} ` : ''}
+                                        {p.name || p.id}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {activeSubckt && activeSubckt.warnings.length > 0 && (
+                          <div className="ic-spice-warn">
+                            {activeSubckt.warnings.slice(0, 3).map((w, i) => (
+                              <div key={i}>⚠ {w}</div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                  </>
+                );
+              })()}
 
             {selectedComp.type === 'RTL_REG' && (
               <div className="field-stack">

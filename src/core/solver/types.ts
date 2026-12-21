@@ -69,6 +69,26 @@ export type NetlistElement =
       excitation: SourceExcitation;
     }
   | {
+      kind: 'vcvs';
+      componentId: string;
+      refDes: string;
+      nPos: number;
+      nNeg: number;
+      nCtrlPos: number;
+      nCtrlNeg: number;
+      gain: number;
+    }
+  | {
+      kind: 'vccs';
+      componentId: string;
+      refDes: string;
+      nPos: number;
+      nNeg: number;
+      nCtrlPos: number;
+      nCtrlNeg: number;
+      gm: number;
+    }
+  | {
       kind: 'opamp';
       componentId: string;
       refDes: string;

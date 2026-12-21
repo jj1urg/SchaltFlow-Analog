@@ -123,6 +123,7 @@ export type ComponentType =
   | 'OPAMP'
   | 'COMPARATOR'
   | 'BUFFER_AMP'
+  | 'IC_GENERIC'
   | 'VOLTMETER'
   | 'AMMETER'
   | 'OHMMETER'
@@ -256,6 +257,13 @@ export interface ComponentSimParams {
   ctrlSatMax?: number;
 }
 
+export interface CustomIcPinSpec {
+  id: string;
+  name: string;
+  number?: string;
+  side: PinSide;
+}
+
 export interface ComponentProps {
   sim?: ComponentSimParams;
   labelPosition?: LabelPosition;
@@ -293,6 +301,18 @@ export interface ComponentProps {
   regShowQn?: boolean;
   regShowReset?: boolean;
   regShowEnable?: boolean;
+  /** Generic IC custom pin layout (free placement across left/right/top/bottom walls) */
+  icPins?: CustomIcPinSpec[];
+  /** Optional manual IC body width override (px, grid-snapped) */
+  icWidth?: number;
+  /** Optional manual IC body height override (px, grid-snapped) */
+  icHeight?: number;
+  /** Optional SPICE `.SUBCKT ... .ENDS` / `.MODEL` text for simulation */
+  spiceSubckt?: string;
+  /** Selected `.SUBCKT` name when the SPICE text defines multiple subcircuits */
+  spiceSubcktName?: string;
+  /** Optional mapping from `.SUBCKT` port index to `icPins[k].id` */
+  spicePinMap?: string[];
 }
 
 export interface ComponentInstance {

@@ -26,6 +26,15 @@ export {
 export type { LogicGateOp, TransferFunction } from './control';
 export { extractNetlist } from './netlist';
 export { evalBjtModel, evalDiodeModel, evalMosfetModel, evalSaturatingOpAmp } from './nonlinear';
+export {
+  expandSpiceSubcktToNetlist,
+  parseSpiceLibrary,
+  parseSpiceNumber,
+  type ParsedSpiceLibrary,
+  type ParsedSpiceSubckt,
+  type SpiceElementAst,
+  type SpiceModelDef,
+} from './spiceSubckt';
 export type {
   AcOptions,
   AcResult,
