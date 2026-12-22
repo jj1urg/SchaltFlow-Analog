@@ -18,6 +18,7 @@ import {
   NewProjectChoice,
   shouldConfirmBeforeLoadSample,
   shouldConfirmBeforeNewProject,
+  shouldConfirmBeforeOpenCloudProject,
 } from './core/projectLifecycle';
 import { resolveOpenTabIds } from './core/tabs';
 import {
@@ -115,7 +116,10 @@ export const App: React.FC = () => {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [pendingReplaceAction, setPendingReplaceAction] = useState<
-    null | { kind: 'new_project' } | { kind: 'load_sample' }
+    | null
+    | { kind: 'new_project' }
+    | { kind: 'load_sample' }
+    | { kind: 'open_cloud'; projectId: string; projectName?: string }
   >(null);
   const pristineBlankFpRef = useRef<string | null>(null);
 
@@ -546,7 +550,23 @@ export const App: React.FC = () => {
           onRefreshCloudProjects: () => void cloudSync.refreshCloudProjects(),
           onSaveToCloudNow: () => void cloudSync.saveToCloudNow(),
           onSaveAsNewCloudProject: () => void cloudSync.saveAsNewCloudProject(),
-          onOpenCloudProject: (id) => void cloudSync.openCloudProject(id),
+          onOpenCloudProject: (id) => {
+            const isPristineBlank =
+              pristineBlankFpRef.current !== null &&
+              JSON.stringify(project) === pristineBlankFpRef.current;
+            const needConfirm = shouldConfirmBeforeOpenCloudProject({
+              targetProjectId: id,
+              syncStatus: cloudSync.syncState.status,
+              linkedProjectId: cloudSync.syncState.projectId,
+              isPristineBlank,
+            });
+            if (!needConfirm) {
+              void cloudSync.openCloudProject(id);
+              return;
+            }
+            const targetName = cloudSync.cloudProjects.find((p) => p.id === id)?.name;
+            setPendingReplaceAction({ kind: 'open_cloud', projectId: id, projectName: targetName });
+          },
           onOpenConflictModal: () => setShowConflictModal(true),
           onSignOut: () => void cloudSync.signOut(),
         }}
@@ -785,6 +805,11 @@ export const App: React.FC = () => {
       {pendingReplaceAction && (
         <NewProjectModal
           mode={pendingReplaceAction.kind}
+          targetProjectName={
+            pendingReplaceAction.kind === 'open_cloud'
+              ? pendingReplaceAction.projectName
+              : undefined
+          }
           openTabCount={resolveOpenTabIds(project).length}
           projectName={project.name}
           userLoggedIn={Boolean(cloudSync.user)}
@@ -798,38 +823,49 @@ export const App: React.FC = () => {
                 setPendingReplaceAction(null);
                 return;
               }
-              const finishReplace = (msg: string) => {
+              const finishReplace = async (msg: string) => {
                 if (action.kind === 'load_sample') {
                   pristineBlankFpRef.current = null;
                   cloudSync.detachToLocal();
                   store.loadSamples();
+                  setPendingReplaceAction(null);
+                  if (msg) store.showToast(msg);
+                } else if (action.kind === 'open_cloud') {
+                  pristineBlankFpRef.current = null;
+                  setPendingReplaceAction(null);
+                  await cloudSync.openCloudProject(action.projectId);
+                  if (msg) store.showToast(msg);
                 } else {
                   const blank = createBlankAnalogProject(project.settings);
                   pristineBlankFpRef.current = JSON.stringify(blank);
                   cloudSync.detachToLocal();
                   store.replaceProjectDocument(blank);
+                  setPendingReplaceAction(null);
+                  if (msg) store.showToast(msg);
                 }
-                setPendingReplaceAction(null);
-                store.showToast(msg);
               };
               const doneLabel =
                 action.kind === 'load_sample'
                   ? 'サンプルを読み込みました'
-                  : '新規プロジェクトを作成しました';
+                  : action.kind === 'open_cloud'
+                    ? `クラウドプロジェクト「${action.projectName ?? ''}」を開きました`
+                    : '新規プロジェクトを作成しました';
               if (choice === 'save_cloud') {
                 const saved = await cloudSync.saveToCloudNow();
-                if (saved) finishReplace(`クラウドへ保存し、${doneLabel}`);
+                if (saved) await finishReplace(`クラウドへ保存し、${doneLabel}`);
                 return;
               }
               if (choice === 'save_local') {
                 store.saveProjectToFile();
-                finishReplace(`ローカルへ保存し、${doneLabel}`);
+                await finishReplace(`ローカルへ保存し、${doneLabel}`);
                 return;
               }
-              finishReplace(
+              await finishReplace(
                 action.kind === 'load_sample'
                   ? '前のタブを閉じてサンプルを読み込みました'
-                  : '前のプロジェクトを破棄し、新規プロジェクトを作成しました',
+                  : action.kind === 'open_cloud'
+                    ? ''
+                    : '前のプロジェクトを破棄し、新規プロジェクトを作成しました',
               );
             })();
           }}
