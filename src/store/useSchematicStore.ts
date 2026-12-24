@@ -8,6 +8,13 @@ import {
   nextRefDes,
   snapToGrid,
 } from '../core/catalog';
+import {
+  buildSelectionClipboard,
+  computeNextPasteOffset,
+  cutSelectionFromSheet,
+  pasteClipboardIntoSheet,
+  SchematicClipboard,
+} from '../core/clipboard';
 import { rerouteWiresForComponents, routeWire, simplifyPolyline } from '../core/routing';
 import { createSampleProject } from '../core/samples';
 import { reorderIdList, resolveOpenTabIds } from '../core/tabs';
@@ -76,7 +83,7 @@ export function useSchematicStore() {
   const historyRef = useRef<ProjectDocument[]>([]);
   const futureRef = useRef<ProjectDocument[]>([]);
   const [historyTick, setHistoryTick] = useState(0);
-  const clipboardRef = useRef<{ components: ComponentInstance[]; wires: Wire[] } | null>(null);
+  const clipboardRef = useRef<SchematicClipboard | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -310,6 +317,29 @@ export function useSchematicStore() {
       showToast(`${entry.name} に差し替えました（配線維持）`);
     },
     [mutateProject, showToast],
+  );
+
+  const resizeFrame = useCallback(
+    (id: string, x: number, y: number, width: number, height: number, recordHistory: boolean) => {
+      mutateProject(
+        (d) => {
+          if (!d.activeSheetId) return;
+          const sheet = d.sheets[d.activeSheetId];
+          const comp = sheet?.components.find((c) => c.id === id);
+          if (!comp || comp.type !== 'FRAME_BOX') return;
+          comp.x = x;
+          comp.y = y;
+          const rotated = comp.rotation === 90 || comp.rotation === 270;
+          comp.props = {
+            ...comp.props,
+            frameWidth: rotated ? height : width,
+            frameHeight: rotated ? width : height,
+          };
+        },
+        { recordHistory },
+      );
+    },
+    [mutateProject],
   );
 
   const moveComponents = useCallback(
@@ -638,65 +668,49 @@ export function useSchematicStore() {
   const copySelection = useCallback(() => {
     if (!activeSheet) return;
     if (selectedComponentIds.size === 0 && selectedWireIds.size === 0) return;
-    const comps = activeSheet.components
-      .filter((c) => selectedComponentIds.has(c.id))
-      .map((c) => JSON.parse(JSON.stringify(c)) as ComponentInstance);
-    const wires = activeSheet.wires
-      .filter(
-        (w) =>
-          selectedWireIds.has(w.id) ||
-          (w.from &&
-            selectedComponentIds.has(w.from.componentId) &&
-            w.to &&
-            selectedComponentIds.has(w.to.componentId)),
-      )
-      .map((w) => JSON.parse(JSON.stringify(w)) as Wire);
-    clipboardRef.current = { components: comps, wires };
-    showToast(`${comps.length} 素子・${wires.length} 配線をコピーしました`);
+    const clip = buildSelectionClipboard(activeSheet, selectedComponentIds, selectedWireIds, false);
+    clipboardRef.current = clip;
+    showToast(`${clip.components.length} 素子・${clip.wires.length} 配線をコピーしました`);
   }, [activeSheet, selectedComponentIds, selectedWireIds, showToast]);
 
+  const cutSelection = useCallback(() => {
+    if (!activeSheet) return;
+    if (selectedComponentIds.size === 0 && selectedWireIds.size === 0) return;
+    const clip = buildSelectionClipboard(activeSheet, selectedComponentIds, selectedWireIds, true);
+    clipboardRef.current = clip;
+    mutateProject((d) => {
+      if (!d.activeSheetId) return;
+      const sheet = d.sheets[d.activeSheetId];
+      if (!sheet) return;
+      d.sheets[d.activeSheetId] = cutSelectionFromSheet(
+        sheet,
+        selectedComponentIds,
+        selectedWireIds,
+      );
+    });
+    setSelectedComponentIds(new Set());
+    setSelectedWireIds(new Set());
+    showToast(`${clip.components.length} 素子・${clip.wires.length} 配線を切り取りました`);
+  }, [activeSheet, selectedComponentIds, selectedWireIds, mutateProject, showToast]);
+
   const pasteSelection = useCallback(
-    (offset = 40) => {
+    (offset?: number) => {
       const clip = clipboardRef.current;
       if (!clip || (clip.components.length === 0 && clip.wires.length === 0)) return;
-      const newCompIds = new Set<string>();
-      const newWireIds = new Set<string>();
+      const effectiveOffset = offset ?? computeNextPasteOffset(clip, 40);
+      clipboardRef.current = { ...clip, pasteCount: clip.pasteCount + 1 };
+      let newCompIds = new Set<string>();
+      let newWireIds = new Set<string>();
       mutateProject((d) => {
         if (!d.activeSheetId) return;
         const sheet = d.sheets[d.activeSheetId];
         if (!sheet) return;
-        const idMap = new Map<string, string>();
-        for (const orig of clip.components) {
-          const nid = makeId('c');
-          idMap.set(orig.id, nid);
-          const clone: ComponentInstance = {
-            ...(JSON.parse(JSON.stringify(orig)) as ComponentInstance),
-            id: nid,
-            x: orig.x + offset,
-            y: orig.y + offset,
-            refDes: nextRefDes(orig.type, sheet.components),
-          };
-          sheet.components.push(clone);
-          newCompIds.add(nid);
-        }
-        for (const ow of clip.wires) {
-          const nwId = makeId('w');
-          const nw: Wire = {
-            ...(JSON.parse(JSON.stringify(ow)) as Wire),
-            id: nwId,
-            from:
-              ow.from && idMap.has(ow.from.componentId)
-                ? { componentId: idMap.get(ow.from.componentId)!, pinId: ow.from.pinId }
-                : undefined,
-            to:
-              ow.to && idMap.has(ow.to.componentId)
-                ? { componentId: idMap.get(ow.to.componentId)!, pinId: ow.to.pinId }
-                : undefined,
-            points: ow.points.map((p) => ({ x: p.x + offset, y: p.y + offset })),
-          };
-          sheet.wires.push(nw);
-          newWireIds.add(nwId);
-        }
+        const res = pasteClipboardIntoSheet(sheet, clip, effectiveOffset, (prefix) =>
+          makeId(prefix),
+        );
+        d.sheets[d.activeSheetId] = res.sheet;
+        newCompIds = res.newCompIds;
+        newWireIds = res.newWireIds;
       });
       setSelectedComponentIds(newCompIds);
       setSelectedWireIds(newWireIds);
@@ -822,6 +836,7 @@ export function useSchematicStore() {
     addComponentAt,
     replaceComponent,
     moveComponents,
+    resizeFrame,
     updateComponent,
     rotateSelected,
     flipSelected,
@@ -832,6 +847,7 @@ export function useSchematicStore() {
     rerouteWire,
     deleteSelection,
     copySelection,
+    cutSelection,
     pasteSelection,
     duplicateSelection,
     selectAll,

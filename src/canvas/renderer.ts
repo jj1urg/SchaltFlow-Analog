@@ -6,7 +6,9 @@ import { mapVoltageToColor } from '../core/heatmap';
 import { formatEngineeringValue } from '../core/solver';
 import {
   buildConnectedPinMap,
+  buildPinConnectionStatusMap,
   buildSymbolPrimitives,
+  PinConnectionState,
   resolveUprightTextAlign,
   SymbolPrimitive,
 } from '../core/symbols';
@@ -22,6 +24,8 @@ import {
 } from '../core/types';
 import {
   FloatingWireEndHit,
+  FrameHandleHit,
+  getFrameCornerPositions,
   isWireEndpointFloating,
   PinHit,
   Viewport,
@@ -39,6 +43,8 @@ export interface RenderPalette {
   selectedFill: string;
   hover: string;
   pinDot: string;
+  pinUnconnected: string;
+  pinDirect: string;
   pinHover: string;
   labelBg: string;
   replaceHighlight: string;
@@ -56,6 +62,8 @@ export function getThemePalette(theme: CanvasTheme): RenderPalette {
       selectedFill: 'rgba(2, 132, 199, 0.08)',
       hover: '#0ea5e9',
       pinDot: '#0284c7',
+      pinUnconnected: '#64748b',
+      pinDirect: '#059669',
       pinHover: '#f59e0b',
       labelBg: 'rgba(255, 255, 255, 0.85)',
       replaceHighlight: '#f59e0b',
@@ -71,6 +79,8 @@ export function getThemePalette(theme: CanvasTheme): RenderPalette {
     selectedFill: 'rgba(56, 189, 248, 0.12)',
     hover: '#7dd3fc',
     pinDot: '#38bdf8',
+    pinUnconnected: '#94a3b8',
+    pinDirect: '#10b981',
     pinHover: '#fbbf24',
     labelBg: 'rgba(15, 23, 42, 0.82)',
     replaceHighlight: '#f59e0b',
@@ -206,16 +216,31 @@ function drawPrimitive(
       break;
     }
     case 'rect': {
+      ctx.save();
+      if (prim.strokeColorOverride) {
+        ctx.strokeStyle = prim.strokeColorOverride;
+      }
+      if (prim.lineStyle === 'dashed') {
+        ctx.setLineDash([7, 5]);
+      } else if (prim.lineStyle === 'dotted') {
+        ctx.lineCap = 'round';
+        ctx.setLineDash([1, 5]);
+      }
       ctx.beginPath();
-      ctx.rect(prim.x, prim.y, prim.w, prim.h);
+      if (prim.rx && prim.rx > 0 && typeof ctx.roundRect === 'function') {
+        ctx.roundRect(prim.x, prim.y, prim.w, prim.h, prim.rx);
+      } else {
+        ctx.rect(prim.x, prim.y, prim.w, prim.h);
+      }
       if (prim.fill === 'bg') {
         ctx.fillStyle = bgColor;
         ctx.fill();
       } else if (prim.fill === 'stroke') {
-        ctx.fillStyle = strokeColor;
+        ctx.fillStyle = prim.strokeColorOverride ?? strokeColor;
         ctx.fill();
       }
       ctx.stroke();
+      ctx.restore();
       break;
     }
     case 'circle': {
@@ -282,8 +307,10 @@ export function drawComponent(
     replaceTarget?: boolean;
     showPinDots?: boolean;
     hoveredPinId?: string | null;
+    hoveredPinPos?: Point | null;
     baseStrokeWidth?: number;
     connectedPinIds?: ReadonlySet<string>;
+    pinStatuses?: ReadonlyMap<string, PinConnectionState>;
   } = {},
 ): void {
   const {
@@ -293,8 +320,10 @@ export function drawComponent(
     replaceTarget = false,
     showPinDots = true,
     hoveredPinId = null,
+    hoveredPinPos = null,
     baseStrokeWidth = 1.75,
     connectedPinIds,
+    pinStatuses,
   } = options;
 
   const strokeColor = replaceTarget
@@ -348,16 +377,31 @@ export function drawComponent(
     });
   }
 
-  // Editor pin dots (subtle guides when editing, omitted in SVG export)
+  // Editor pin dots (3-state color coding: gray=unconnected, emerald=direct overlap, sky=wired)
   if (showPinDots && !ghost) {
     const pins = getComponentPins(comp);
     for (const pin of pins) {
       const pos = getPinWorldPos(comp, pin);
-      const isHot = hoveredPinId === pin.id;
+      const isHot =
+        hoveredPinId === pin.id ||
+        Boolean(
+          hoveredPinPos && Math.hypot(pos.x - hoveredPinPos.x, pos.y - hoveredPinPos.y) <= 1.5,
+        );
+      const state: PinConnectionState = pinStatuses?.get(pin.id) ?? 'unconnected';
+      const dotColor = isHot
+        ? palette.pinHover
+        : state === 'wired'
+          ? palette.pinDot
+          : state === 'direct'
+            ? palette.pinDirect
+            : palette.pinUnconnected;
+      // Keep direct-overlap emerald dot the exact same base size (2.6) as other pins
+      const dotRadius = isHot ? 5.2 : 2.6;
+      const dotAlpha = isHot ? 1 : state === 'direct' ? 0.92 : state === 'wired' ? 0.72 : 0.55;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, isHot ? 5.2 : 2.6, 0, Math.PI * 2);
-      ctx.fillStyle = isHot ? palette.pinHover : palette.pinDot;
-      ctx.globalAlpha = isHot ? 1 : 0.45;
+      ctx.arc(pos.x, pos.y, dotRadius, 0, Math.PI * 2);
+      ctx.fillStyle = dotColor;
+      ctx.globalAlpha = dotAlpha;
       ctx.fill();
       if (isHot) {
         ctx.strokeStyle = palette.bg;
@@ -495,6 +539,7 @@ export interface CanvasRenderState {
   hoveredPin: PinHit | null;
   hoveredWire: WireHit | null;
   hoveredWireHandle: WireHandleHit | null;
+  hoveredFrameHandle?: FrameHandleHit | null;
   hoveredFloatingEnd: FloatingWireEndHit | null;
   wiringPreview: Point[] | null;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
@@ -568,25 +613,89 @@ export function renderSchematicCanvas(
     }
   }
 
-  // Draw wires (sharp 90° angles!)
-  for (const wire of sheet.wires) {
+  // Draw background enclosing frames (FRAME_BOX) behind wires and components
+  for (const comp of sheet.components) {
+    if (comp.type !== 'FRAME_BOX') continue;
+    const isSel = state.selectedComponentIds.has(comp.id);
+    drawComponent(ctx, comp, settings.standard, palette, {
+      selected: isSel,
+      hovered: state.hoveredComponentId === comp.id,
+      replaceTarget: state.replaceTargetId === comp.id,
+      showPinDots: false,
+    });
+    if (isSel) {
+      for (const { corner, pos } of getFrameCornerPositions(comp)) {
+        const isHot =
+          state.hoveredFrameHandle?.component.id === comp.id &&
+          state.hoveredFrameHandle.corner === corner;
+        const hs = isHot ? 5 : 3.8;
+        ctx.save();
+        ctx.fillStyle = isHot ? palette.pinHover : palette.bg;
+        ctx.strokeStyle = palette.selected;
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(pos.x - hs, pos.y - hs, hs * 2, hs * 2);
+        ctx.strokeRect(pos.x - hs, pos.y - hs, hs * 2, hs * 2);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Precompute wire visual styling so probed heatmap wires can draw clean 3-layer stacks:
+  // 1) outer probe glow, 2) high-contrast bg separator casing, 3) inner live voltage heatmap core
+  interface WireDrawEntry {
+    wire: Wire;
+    color: string;
+    lw: number;
+    probeGlowColor: string | null;
+  }
+  const wireEntries: WireDrawEntry[] = sheet.wires.map((wire) => {
     const isSel = state.selectedWireIds.has(wire.id);
     const isHov = state.hoveredWire?.wire.id === wire.id;
     let baseWireColor = palette.wire;
+    let probeGlowColor: string | null = null;
     if (simOverlay) {
       const nid = simOverlay.wireToNode.get(wire.id);
-      if (nid !== undefined && probeColorByNode.has(nid)) {
-        baseWireColor = probeColorByNode.get(nid)!;
-      } else if (simOverlay.showVoltageColors && wire.id in simOverlay.wireVoltages) {
+      const probeColor = nid !== undefined ? probeColorByNode.get(nid) : undefined;
+      const hasHeatmapColor = simOverlay.showVoltageColors && wire.id in simOverlay.wireVoltages;
+      if (hasHeatmapColor) {
         baseWireColor = mapVoltageToColor(
           simOverlay.wireVoltages[wire.id],
           simOverlay.maxAbsVoltage,
           settings.canvasTheme,
         );
+        if (probeColor) {
+          probeGlowColor = probeColor;
+        }
+      } else if (probeColor) {
+        baseWireColor = probeColor;
       }
     }
     const color = isSel ? palette.selected : isHov ? palette.hover : baseWireColor;
-    const lw = isSel ? 2.4 : isHov ? 2.2 : simOverlay?.showVoltageColors ? 2.1 : 1.75;
+    const lw = isSel ? 2.4 : isHov ? 2.2 : simOverlay?.showVoltageColors ? 2.2 : 1.75;
+    return { wire, color, lw, probeGlowColor };
+  });
+
+  // Pass A: Outer probe glow underlay
+  for (const { wire, lw, probeGlowColor } of wireEntries) {
+    if (!probeGlowColor) continue;
+    ctx.save();
+    ctx.globalAlpha = settings.canvasTheme === 'paper' ? 0.55 : 0.68;
+    ctx.shadowColor = probeGlowColor;
+    ctx.shadowBlur = 10;
+    drawWirePath(ctx, wire, bridgeMap, probeGlowColor, lw + 8.6, settings.crossingStyle);
+    ctx.restore();
+  }
+
+  // Pass B: Crisp high-contrast dark/white separator casing between probe glow and voltage wire
+  for (const { wire, lw, probeGlowColor } of wireEntries) {
+    if (!probeGlowColor) continue;
+    ctx.save();
+    drawWirePath(ctx, wire, bridgeMap, palette.bg, lw + 3.8, settings.crossingStyle);
+    ctx.restore();
+  }
+
+  // Pass C: Main wire strokes (sharp 90° angles!) + floating endpoint rings
+  for (const { wire, color, lw } of wireEntries) {
     drawWirePath(ctx, wire, bridgeMap, color, lw, settings.crossingStyle);
 
     // Floating endpoint rings so users can easily extend disconnected wires
@@ -652,11 +761,13 @@ export function renderSchematicCanvas(
     }
   }
 
-  // Compute connected pins per component (e.g. to hide unused CTRL_SUM leads)
+  // Compute connected pins & 3-state pin statuses per component
   const connectedPinsByComp = buildConnectedPinMap(sheet);
+  const pinStatusByComp = buildPinConnectionStatusMap(sheet);
 
-  // Draw components
+  // Draw components (excluding background FRAME_BOX already rendered behind wires)
   for (const comp of sheet.components) {
+    if (comp.type === 'FRAME_BOX') continue;
     const hoveredPinId =
       state.hoveredPin && state.hoveredPin.component.id === comp.id
         ? state.hoveredPin.pin.id
@@ -667,7 +778,9 @@ export function renderSchematicCanvas(
       replaceTarget: state.replaceTargetId === comp.id,
       showPinDots: settings.showPinDots,
       hoveredPinId,
+      hoveredPinPos: state.hoveredPin?.pos ?? null,
       connectedPinIds: connectedPinsByComp.get(comp.id),
+      pinStatuses: pinStatusByComp.get(comp.id),
     });
   }
 

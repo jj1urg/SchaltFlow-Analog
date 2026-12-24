@@ -5,8 +5,11 @@ import {
   computeTouchPanVelocity,
   computeWheelPanVelocity,
   FloatingWireEndHit,
+  FrameCorner,
+  FrameHandleHit,
   hitTestComponent,
   hitTestFloatingWireEnd,
+  hitTestFrameHandle,
   hitTestPin,
   hitTestWire,
   hitTestWireHandle,
@@ -63,6 +66,14 @@ interface SchematicCanvasProps {
   onAddComponentAt: (type: ComponentType, x: number, y: number) => void;
   onReplaceComponent: (id: string, type: ComponentType) => void;
   onMoveComponents: (positions: Map<string, Point>, recordHistory: boolean) => void;
+  onResizeFrame?: (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    recordHistory: boolean,
+  ) => void;
   onAddWire: (
     startPt: Point,
     endPt: Point,
@@ -112,6 +123,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   onAddComponentAt,
   onReplaceComponent,
   onMoveComponents,
+  onResizeFrame,
   onAddWire,
   onExtendFloatingWire,
   onUpdateWirePoints,
@@ -140,6 +152,18 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   const [hoveredCompId, setHoveredCompId] = useState<string | null>(null);
   const [hoveredWire, setHoveredWire] = useState<WireHit | null>(null);
   const [hoveredWireHandle, setHoveredWireHandle] = useState<WireHandleHit | null>(null);
+  const [hoveredFrameHandle, setHoveredFrameHandle] = useState<FrameHandleHit | null>(null);
+  const frameResizeRef = useRef<{
+    id: string;
+    corner: FrameCorner;
+    anchorX: number;
+    anchorY: number;
+    lastX: number;
+    lastY: number;
+    lastW: number;
+    lastH: number;
+    moved: boolean;
+  } | null>(null);
   const [wiring, setWiring] = useState<WiringSession | null>(null);
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
@@ -283,6 +307,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     hoveredPin,
     hoveredWire,
     hoveredWireHandle,
+    hoveredFrameHandle,
     hoveredFloatingEnd,
     wiringPreview,
     marquee,
@@ -300,6 +325,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     hoveredPin,
     hoveredWire,
     hoveredWireHandle,
+    hoveredFrameHandle,
     hoveredFloatingEnd,
     wiringPreview,
     marquee,
@@ -421,6 +447,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     hoveredPin,
     hoveredWire,
     hoveredWireHandle,
+    hoveredFrameHandle,
     hoveredFloatingEnd,
     wiringPreview,
     marquee,
@@ -1509,6 +1536,30 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       return;
     }
 
+    const frameHandleHit = hitTestFrameHandle(
+      worldPt,
+      sheet,
+      selectedComponentIds,
+      9 / Math.sqrt(curVp.zoom),
+    );
+    if (frameHandleHit && onResizeFrame) {
+      const b = getComponentBounds(frameHandleHit.component);
+      const isLeft = frameHandleHit.corner === 'nw' || frameHandleHit.corner === 'sw';
+      const isTop = frameHandleHit.corner === 'nw' || frameHandleHit.corner === 'ne';
+      frameResizeRef.current = {
+        id: frameHandleHit.component.id,
+        corner: frameHandleHit.corner,
+        anchorX: isLeft ? b.x + b.width : b.x,
+        anchorY: isTop ? b.y + b.height : b.y,
+        lastX: frameHandleHit.component.x,
+        lastY: frameHandleHit.component.y,
+        lastW: b.width,
+        lastH: b.height,
+        moved: false,
+      };
+      return;
+    }
+
     const handleHit = hitTestWireHandle(worldPt, sheet, selectedWireIds, 9 / Math.sqrt(curVp.zoom));
     if (handleHit) {
       wireDragRef.current = {
@@ -1580,6 +1631,31 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       return;
     }
 
+    if (frameResizeRef.current && onResizeFrame) {
+      const fr = frameResizeRef.current;
+      const gs = project.settings.gridSize || GRID_SIZE;
+      const step = project.settings.routeMode === 'grid' ? gs : 10;
+      const sx = Math.round(worldPt.x / step) * step;
+      const sy = Math.round(worldPt.y / step) * step;
+      const isLeft = fr.corner === 'nw' || fr.corner === 'sw';
+      const isTop = fr.corner === 'nw' || fr.corner === 'ne';
+      const x1 = isLeft ? Math.min(sx, fr.anchorX - 60) : fr.anchorX;
+      const x2 = isLeft ? fr.anchorX : Math.max(sx, fr.anchorX + 60);
+      const y1 = isTop ? Math.min(sy, fr.anchorY - 40) : fr.anchorY;
+      const y2 = isTop ? fr.anchorY : Math.max(sy, fr.anchorY + 40);
+      const nextW = Math.max(60, Math.min(2000, x2 - x1));
+      const nextH = Math.max(40, Math.min(1600, y2 - y1));
+      const nextX = (x1 + x2) / 2;
+      const nextY = (y1 + y2) / 2;
+      fr.lastX = nextX;
+      fr.lastY = nextY;
+      fr.lastW = nextW;
+      fr.lastH = nextH;
+      fr.moved = true;
+      onResizeFrame(fr.id, nextX, nextY, nextW, nextH, false);
+      return;
+    }
+
     if (compDragRef.current) {
       const dx = worldPt.x - compDragRef.current.startWorld.x;
       const dy = worldPt.y - compDragRef.current.startWorld.y;
@@ -1622,15 +1698,20 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     setHoveredPin(pHit);
     const fHit = !pHit ? hitTestFloatingWireEnd(worldPt, sheet, tol) : null;
     setHoveredFloatingEnd(fHit);
-    const hHit =
+    const fhHit =
       !pHit && !fHit
+        ? hitTestFrameHandle(worldPt, sheet, selectedComponentIds, 9 / Math.sqrt(curVp.zoom))
+        : null;
+    setHoveredFrameHandle(fhHit);
+    const hHit =
+      !pHit && !fHit && !fhHit
         ? hitTestWireHandle(worldPt, sheet, selectedWireIds, 9 / Math.sqrt(curVp.zoom))
         : null;
     setHoveredWireHandle(hHit);
-    const cHit = !pHit && !fHit && !hHit ? hitTestComponent(worldPt, sheet) : null;
+    const cHit = !pHit && !fHit && !fhHit && !hHit ? hitTestComponent(worldPt, sheet) : null;
     setHoveredCompId(cHit?.id ?? null);
     const wHit =
-      !pHit && !fHit && !hHit && !cHit
+      !pHit && !fHit && !fhHit && !hHit && !cHit
         ? hitTestWire(worldPt, sheet, 7 / Math.sqrt(curVp.zoom))
         : null;
     setHoveredWire(wHit);
@@ -1639,6 +1720,14 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   const handleMouseUp = () => {
     if (panDragRef.current) {
       panDragRef.current = null;
+      return;
+    }
+    if (frameResizeRef.current) {
+      const fr = frameResizeRef.current;
+      if (fr.moved && onResizeFrame) {
+        onResizeFrame(fr.id, fr.lastX, fr.lastY, fr.lastW, fr.lastH, true);
+      }
+      frameResizeRef.current = null;
       return;
     }
     if (compDragRef.current) {

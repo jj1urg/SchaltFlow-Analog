@@ -130,7 +130,15 @@ function primitiveToSvg(
       return `<${tag} points="${pts}" fill="${resolveFill(prim.fill)}" stroke="${strokeColor}" stroke-width="${lw}" stroke-linejoin="miter" stroke-linecap="square" />`;
     }
     case 'rect': {
-      return `<rect x="${fmt(prim.x)}" y="${fmt(prim.y)}" width="${fmt(prim.w)}" height="${fmt(prim.h)}" fill="${resolveFill(prim.fill)}" stroke="${strokeColor}" stroke-width="${lw}" stroke-linejoin="miter" />`;
+      const rxAttr = prim.rx && prim.rx > 0 ? ` rx="${fmt(prim.rx)}" ry="${fmt(prim.rx)}"` : '';
+      const dashAttr =
+        prim.lineStyle === 'dashed'
+          ? ' stroke-dasharray="7 5"'
+          : prim.lineStyle === 'dotted'
+            ? ' stroke-dasharray="1 5" stroke-linecap="round"'
+            : '';
+      const col = prim.strokeColorOverride ?? strokeColor;
+      return `<rect x="${fmt(prim.x)}" y="${fmt(prim.y)}" width="${fmt(prim.w)}" height="${fmt(prim.h)}"${rxAttr} fill="${resolveFill(prim.fill)}" stroke="${col}" stroke-width="${lw}" stroke-linejoin="miter"${dashAttr} />`;
     }
     case 'circle': {
       return `<circle cx="${fmt(prim.cx)}" cy="${fmt(prim.cy)}" r="${fmt(prim.r)}" fill="${resolveFill(prim.fill)}" stroke="${strokeColor}" stroke-width="${lw}" />`;
@@ -521,40 +529,48 @@ function buildSheetSvgBody(
     .map((j) => `<circle cx="${fmt(j.x)}" cy="${fmt(j.y)}" r="3.2" fill="${opts.strokeColor}" />`)
     .join('\n    ');
 
-  const compSvg = sheet.components
-    .map((comp) => {
-      const prims = buildSymbolPrimitives(comp, opts.standard, connectedPinsByComp.get(comp.id));
-      const transforms: string[] = [`translate(${fmt(comp.x)}, ${fmt(comp.y)})`];
-      if (comp.rotation !== 0) transforms.push(`rotate(${comp.rotation})`);
-      if (comp.flipX || comp.flipY) {
-        transforms.push(`scale(${comp.flipX ? -1 : 1}, ${comp.flipY ? -1 : 1})`);
-      }
-      const primStr = prims
-        .map((p) => primitiveToSvg(p, opts.strokeWidth, opts.strokeColor, bgFill, fontFamily, comp))
-        .join('\n      ');
-      const labels = computeComponentLabels(comp, opts.standard, connectedPinsByComp.get(comp.id))
-        .map((lbl) =>
-          svgMathText(lbl.text, lbl.x, lbl.y, {
-            fontSize: lbl.fontSize,
-            color: opts.strokeColor,
-            align: lbl.align,
-            italic: lbl.italic,
-            bold: lbl.bold,
-            fontFamily,
-          }),
-        )
-        .join('\n    ');
+  const renderCompGroup = (comp: ComponentInstance) => {
+    const prims = buildSymbolPrimitives(comp, opts.standard, connectedPinsByComp.get(comp.id));
+    const transforms: string[] = [`translate(${fmt(comp.x)}, ${fmt(comp.y)})`];
+    if (comp.rotation !== 0) transforms.push(`rotate(${comp.rotation})`);
+    if (comp.flipX || comp.flipY) {
+      transforms.push(`scale(${comp.flipX ? -1 : 1}, ${comp.flipY ? -1 : 1})`);
+    }
+    const primStr = prims
+      .map((p) => primitiveToSvg(p, opts.strokeWidth, opts.strokeColor, bgFill, fontFamily, comp))
+      .join('\n      ');
+    const labels = computeComponentLabels(comp, opts.standard, connectedPinsByComp.get(comp.id))
+      .map((lbl) =>
+        svgMathText(lbl.text, lbl.x, lbl.y, {
+          fontSize: lbl.fontSize,
+          color: opts.strokeColor,
+          align: lbl.align,
+          italic: lbl.italic,
+          bold: lbl.bold,
+          fontFamily,
+        }),
+      )
+      .join('\n    ');
 
-      return `<g data-component="${escXml(comp.type)}" data-ref="${escXml(comp.refDes)}">
+    return `<g data-component="${escXml(comp.type)}" data-ref="${escXml(comp.refDes)}">
     <g transform="${transforms.join(' ')}">
       ${primStr}
     </g>
     ${labels}
   </g>`;
-    })
+  };
+
+  const frameSvg = sheet.components
+    .filter((c) => c.type === 'FRAME_BOX')
+    .map(renderCompGroup)
     .join('\n  ');
 
-  return { wireSvg, junctionSvg, compSvg };
+  const compSvg = sheet.components
+    .filter((c) => c.type !== 'FRAME_BOX')
+    .map(renderCompGroup)
+    .join('\n  ');
+
+  return { frameSvg, wireSvg, junctionSvg, compSvg };
 }
 
 /**
@@ -578,14 +594,21 @@ export function exportSheetToSvg(
   const outH = vh * opts.scale;
   const bgFill = opts.transparentBackground ? 'none' : opts.backgroundColor;
 
-  const { wireSvg, junctionSvg, compSvg } = buildSheetSvgBody(sheet, opts, fontFamily, bgFill);
+  const { frameSvg, wireSvg, junctionSvg, compSvg } = buildSheetSvgBody(
+    sheet,
+    opts,
+    fontFamily,
+    bgFill,
+  );
 
   const bgRect = opts.transparentBackground
     ? ''
     : `\n  <rect x="${fmt(vx)}" y="${fmt(vy)}" width="${fmt(vw)}" height="${fmt(vh)}" fill="${opts.backgroundColor}" />`;
 
+  const framesLayer = frameSvg ? `\n  <g id="frames">\n  ${frameSvg}\n  </g>` : '';
+
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(outW)}" height="${fmt(outH)}" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}" overflow="hidden">${bgRect}
+<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(outW)}" height="${fmt(outH)}" viewBox="${fmt(vx)} ${fmt(vy)} ${fmt(vw)} ${fmt(vh)}" overflow="hidden">${bgRect}${framesLayer}
   <g id="wires">
     ${wireSvg}
   </g>
@@ -707,7 +730,12 @@ export function exportSheetToCropPreviewSvg(
   const pvH = previewBox.height + pad * 2;
   const bgFill = opts.transparentBackground ? 'none' : opts.backgroundColor;
 
-  const { wireSvg, junctionSvg, compSvg } = buildSheetSvgBody(sheet, opts, fontFamily, bgFill);
+  const { frameSvg, wireSvg, junctionSvg, compSvg } = buildSheetSvgBody(
+    sheet,
+    opts,
+    fontFamily,
+    bgFill,
+  );
 
   // Even-odd compound path shades everything OUTSIDE exportBox so the exported range
   // (including padding in auto mode and cropped regions in fixed aspect modes) is unmistakably visible
@@ -725,7 +753,9 @@ export function exportSheetToCropPreviewSvg(
     <rect x="${fmt(exportBox.x)}" y="${fmt(exportBox.y)}" width="${fmt(exportBox.width)}" height="${fmt(exportBox.height)}" fill="none" stroke="${frameStroke}" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" />
   </g>`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(pvW)}" height="${fmt(pvH)}" viewBox="${fmt(pvX)} ${fmt(pvY)} ${fmt(pvW)} ${fmt(pvH)}">${bgRect}
+  const framesLayer = frameSvg ? `\n  <g id="frames">\n  ${frameSvg}\n  </g>` : '';
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${fmt(pvW)}" height="${fmt(pvH)}" viewBox="${fmt(pvX)} ${fmt(pvY)} ${fmt(pvW)} ${fmt(pvH)}">${bgRect}${framesLayer}
   <g id="wires">
     ${wireSvg}
   </g>
@@ -772,6 +802,7 @@ export function buildPaletteIconSvg(type: ComponentType, standard: SymbolStandar
                     : '',
     props: {
       ...entry.defaultProps,
+      ...(type === 'FRAME_BOX' ? { frameWidth: 68, frameHeight: 44, frameRadius: 4 } : {}),
       showRefDes: false,
       showValue:
         type === 'CTRL_BLOCK' ||

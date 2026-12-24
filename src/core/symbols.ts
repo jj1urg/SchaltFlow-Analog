@@ -1,5 +1,12 @@
 import { computeGenericIcLayout, getComponentPins, getPinWorldPos } from './catalog';
-import { ComponentInstance, Point, SheetDocument, SumPortSign, SymbolStandard } from './types';
+import {
+  ComponentInstance,
+  Point,
+  SheetDocument,
+  SumPortSign,
+  SymbolStandard,
+  WireLineStyle,
+} from './types';
 
 /**
  * Unified DOM-independent vector primitives used by BOTH Canvas 2D renderer
@@ -31,6 +38,9 @@ export type SymbolPrimitive =
       y: number;
       w: number;
       h: number;
+      rx?: number;
+      lineStyle?: WireLineStyle;
+      strokeColorOverride?: string;
       fill?: 'none' | 'stroke' | 'bg';
       widthScale?: number;
     }
@@ -94,6 +104,102 @@ export function resolveComponentStandard(
  * Compute a map of `componentId -> Set<pinId>` for all pins currently connected to a wire
  * (either via explicit `from`/`to` PinRef or endpoint coordinate coincidence).
  */
+export type PinConnectionState = 'unconnected' | 'direct' | 'wired';
+
+function pointOnWireSegment(p: Point, a: Point, b: Point, tol = 1.5): boolean {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) {
+    return Math.hypot(p.x - a.x, p.y - a.y) <= tol;
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  const px = a.x + t * dx;
+  const py = a.y + t * dy;
+  return Math.hypot(p.x - px, p.y - py) <= tol;
+}
+
+/**
+ * Classify every pin in a sheet into:
+ * - `'wired'`: attached to at least one wire (by PinRef or lying on a wire segment)
+ * - `'direct'`: directly overlapping another component's pin without a wire
+ * - `'unconnected'`: floating / unconnected
+ */
+export function buildPinConnectionStatusMap(
+  sheet: SheetDocument,
+): Map<string, Map<string, PinConnectionState>> {
+  const statusMap = new Map<string, Map<string, PinConnectionState>>();
+  const wiredKeys = new Set<string>();
+
+  for (const w of sheet.wires) {
+    if (w.from) wiredKeys.add(`${w.from.componentId}:${w.from.pinId}`);
+    if (w.to) wiredKeys.add(`${w.to.componentId}:${w.to.pinId}`);
+  }
+
+  interface FlatPin {
+    compId: string;
+    pinId: string;
+    key: string;
+    pos: Point;
+  }
+  const allPins: FlatPin[] = [];
+  for (const comp of sheet.components) {
+    const compMap = new Map<string, PinConnectionState>();
+    statusMap.set(comp.id, compMap);
+    for (const pin of getComponentPins(comp)) {
+      const pos = getPinWorldPos(comp, pin);
+      const key = `${comp.id}:${pin.id}`;
+      allPins.push({ compId: comp.id, pinId: pin.id, key, pos });
+      compMap.set(pin.id, 'unconnected');
+    }
+  }
+
+  // Mark pins lying geometrically on any wire polyline as 'wired'
+  for (const fp of allPins) {
+    if (wiredKeys.has(fp.key)) {
+      statusMap.get(fp.compId)!.set(fp.pinId, 'wired');
+      continue;
+    }
+    let onWire = false;
+    for (const w of sheet.wires) {
+      if (w.points.length === 1) {
+        if (Math.hypot(fp.pos.x - w.points[0].x, fp.pos.y - w.points[0].y) <= 1.5) {
+          onWire = true;
+          break;
+        }
+      } else {
+        for (let i = 0; i < w.points.length - 1; i++) {
+          if (pointOnWireSegment(fp.pos, w.points[i], w.points[i + 1], 1.5)) {
+            onWire = true;
+            break;
+          }
+        }
+      }
+      if (onWire) break;
+    }
+    if (onWire) {
+      statusMap.get(fp.compId)!.set(fp.pinId, 'wired');
+    }
+  }
+
+  // Mark non-wired pins that directly coincide with another component's pin as 'direct'
+  for (let i = 0; i < allPins.length; i++) {
+    for (let j = i + 1; j < allPins.length; j++) {
+      const a = allPins[i];
+      const b = allPins[j];
+      if (a.compId === b.compId) continue;
+      if (Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y) <= 1.5) {
+        const aMap = statusMap.get(a.compId)!;
+        const bMap = statusMap.get(b.compId)!;
+        if (aMap.get(a.pinId) === 'unconnected') aMap.set(a.pinId, 'direct');
+        if (bMap.get(b.pinId) === 'unconnected') bMap.set(b.pinId, 'direct');
+      }
+    }
+  }
+
+  return statusMap;
+}
+
 export function buildConnectedPinMap(sheet: SheetDocument): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>();
   const mark = (compId: string, pinId: string) => {
@@ -1900,6 +2006,25 @@ export function buildSymbolPrimitives(
 
     case 'TEXT_LABEL': {
       // Rendered as pure math text in renderer & SVG exporter
+      break;
+    }
+
+    case 'FRAME_BOX': {
+      const w = Math.max(60, Math.min(2000, comp.props.frameWidth ?? 240));
+      const h = Math.max(40, Math.min(1600, comp.props.frameHeight ?? 160));
+      const rx = Math.max(0, Math.min(24, comp.props.frameRadius ?? 6));
+      const lineStyle = comp.props.frameLineStyle ?? 'dashed';
+      prims.push({
+        kind: 'rect',
+        x: -w / 2,
+        y: -h / 2,
+        w,
+        h,
+        rx,
+        lineStyle,
+        fill: 'none',
+        widthScale: 0.9,
+      });
       break;
     }
   }

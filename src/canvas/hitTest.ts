@@ -168,9 +168,27 @@ export function hitTestPin(worldPt: Point, sheet: SheetDocument, radius = 11): P
   return best;
 }
 
+function isPointOnFrameBorder(worldPt: Point, comp: ComponentInstance, tol = 10): boolean {
+  const b = getComponentBounds(comp);
+  const inOuter =
+    worldPt.x >= b.x - tol &&
+    worldPt.x <= b.x + b.width + tol &&
+    worldPt.y >= b.y - tol &&
+    worldPt.y <= b.y + b.height + tol;
+  if (!inOuter) return false;
+  const inInner =
+    worldPt.x > b.x + tol &&
+    worldPt.x < b.x + b.width - tol &&
+    worldPt.y > b.y + tol &&
+    worldPt.y < b.y + b.height - tol;
+  return !inInner;
+}
+
 export function hitTestComponent(worldPt: Point, sheet: SheetDocument): ComponentInstance | null {
+  // Pass 1: foreground (non-FRAME_BOX) components always take priority
   for (let i = sheet.components.length - 1; i >= 0; i--) {
     const comp = sheet.components[i];
+    if (comp.type === 'FRAME_BOX') continue;
     const b = getComponentBounds(comp);
     if (
       worldPt.x >= b.x &&
@@ -178,6 +196,14 @@ export function hitTestComponent(worldPt: Point, sheet: SheetDocument): Componen
       worldPt.y >= b.y &&
       worldPt.y <= b.y + b.height
     ) {
+      return comp;
+    }
+  }
+  // Pass 2: background FRAME_BOX components only capture clicks near their border
+  for (let i = sheet.components.length - 1; i >= 0; i--) {
+    const comp = sheet.components[i];
+    if (comp.type !== 'FRAME_BOX') continue;
+    if (isPointOnFrameBorder(worldPt, comp, 10)) {
       return comp;
     }
   }
@@ -214,6 +240,47 @@ export interface WireHandleHit {
   pos: Point;
   orientation?: 'h' | 'v' | 'diag';
   dist: number;
+}
+
+export type FrameCorner = 'nw' | 'ne' | 'sw' | 'se';
+
+export interface FrameHandleHit {
+  component: ComponentInstance;
+  corner: FrameCorner;
+  pos: Point;
+  dist: number;
+}
+
+export function getFrameCornerPositions(
+  comp: ComponentInstance,
+): Array<{ corner: FrameCorner; pos: Point }> {
+  const b = getComponentBounds(comp);
+  return [
+    { corner: 'nw', pos: { x: b.x, y: b.y } },
+    { corner: 'ne', pos: { x: b.x + b.width, y: b.y } },
+    { corner: 'sw', pos: { x: b.x, y: b.y + b.height } },
+    { corner: 'se', pos: { x: b.x + b.width, y: b.y + b.height } },
+  ];
+}
+
+export function hitTestFrameHandle(
+  worldPt: Point,
+  sheet: SheetDocument,
+  selectedComponentIds: Set<string>,
+  radius = 9,
+): FrameHandleHit | null {
+  if (selectedComponentIds.size === 0) return null;
+  let best: FrameHandleHit | null = null;
+  for (const comp of sheet.components) {
+    if (comp.type !== 'FRAME_BOX' || !selectedComponentIds.has(comp.id)) continue;
+    for (const { corner, pos } of getFrameCornerPositions(comp)) {
+      const dist = Math.hypot(worldPt.x - pos.x, worldPt.y - pos.y);
+      if (dist <= radius && (!best || dist < best.dist)) {
+        best = { component: comp, corner, pos, dist };
+      }
+    }
+  }
+  return best;
 }
 
 export function hitTestWireHandle(

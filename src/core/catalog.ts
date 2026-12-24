@@ -310,6 +310,29 @@ export const COMPONENT_CATALOG: Record<ComponentType, CatalogEntry> = {
     defaultValue: 'V_{out} = -\\frac{R_f}{R_1} V_{in}',
     defaultProps: { showRefDes: false, showValue: true, fontSize: 14, labelPosition: 'auto' },
   },
+  FRAME_BOX: {
+    type: 'FRAME_BOX',
+    name: '囲み枠線 (Frame)',
+    shortName: 'Frame',
+    category: 'annotation',
+    subcategory: 'notes',
+    description: '機能ブロックや領域を囲む注釈枠線（実線・破線・点線）',
+    width: 240,
+    height: 160,
+    refPrefix: '',
+    defaultValue: '',
+    defaultProps: {
+      showRefDes: false,
+      showValue: true,
+      frameWidth: 240,
+      frameHeight: 160,
+      frameLineStyle: 'dashed',
+      frameRadius: 6,
+      frameTitlePosition: 'top-left',
+      fontSize: 12,
+      labelPosition: 'auto',
+    },
+  },
 
   // --- Passive: Resistors ---
   RESISTOR: {
@@ -1710,6 +1733,7 @@ export function getComponentPins(comp: ComponentInstance): PinDef[] {
     case 'CTRL_BRANCH':
       return [{ id: 'p', name: 'P', dx: 0, dy: 0, side: 'right' }];
     case 'TEXT_LABEL':
+    case 'FRAME_BOX':
     case 'CURRENT_ARROW':
     case 'VOLTAGE_ARROW':
       return [];
@@ -1762,6 +1786,11 @@ export function getComponentBodySize(comp: ComponentInstance): { width: number; 
     const textLen = Math.max(4, (comp.value || comp.refDes || 'Text').length);
     return { width: Math.max(80, Math.min(280, textLen * 9 + 20)), height: 28 };
   }
+  if (comp.type === 'FRAME_BOX') {
+    const w = Math.max(60, Math.min(2000, comp.props.frameWidth ?? entry.width));
+    const h = Math.max(40, Math.min(1600, comp.props.frameHeight ?? entry.height));
+    return { width: w, height: h };
+  }
   if (comp.type === 'VOLTAGE_ARROW') {
     const len = comp.props.arrowLength ?? 80;
     const style = comp.props.arrowStyle ?? 'curved';
@@ -1802,6 +1831,7 @@ export function getComponentObstacleBounds(comp: ComponentInstance): Rect | null
     comp.type === 'NET_LABEL' ||
     comp.type === 'TEST_POINT' ||
     comp.type === 'TEXT_LABEL' ||
+    comp.type === 'FRAME_BOX' ||
     comp.type === 'CURRENT_ARROW' ||
     comp.type === 'VOLTAGE_ARROW' ||
     comp.type === 'CTRL_BRANCH'
@@ -1832,6 +1862,7 @@ export function nextRefDes(type: ComponentType, existing: ComponentInstance[]): 
     type === 'PORT' ||
     type === 'NET_LABEL' ||
     type === 'TEXT_LABEL' ||
+    type === 'FRAME_BOX' ||
     type === 'VOLTMETER' ||
     type === 'AMMETER' ||
     type === 'OHMMETER' ||

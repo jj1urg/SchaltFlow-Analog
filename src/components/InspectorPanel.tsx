@@ -25,6 +25,7 @@ import {
   parseSpiceLibrary,
   resetGenericIcSpiceProps,
 } from '../core/solver';
+import { NumericDraftInput } from './NumericDraftInput';
 import {
   ComponentInstance,
   ComponentProps,
@@ -133,7 +134,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const insertMathChip = (insert: string, cursorOffset = 0) => {
     if (!selectedComp) return;
     const field: 'refDes' | 'value' =
-      selectedComp.type === 'TEXT_LABEL' ? 'value' : activeMathField;
+      selectedComp.type === 'TEXT_LABEL' || selectedComp.type === 'FRAME_BOX'
+        ? 'value'
+        : activeMathField;
     const inputEl = field === 'refDes' ? refDesInputRef.current : valueInputRef.current;
     const current = field === 'refDes' ? selectedComp.refDes : selectedComp.value;
     const start = inputEl?.selectionStart ?? current.length;
@@ -218,7 +221,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
 
             {/* RefDes */}
-            {selectedComp.type !== 'TEXT_LABEL' && (
+            {selectedComp.type !== 'TEXT_LABEL' && selectedComp.type !== 'FRAME_BOX' && (
               <div className="field-stack">
                 <div className="field-label-row">
                   <label>記号名 (RefDes)</label>
@@ -248,7 +251,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <div className="field-stack">
               <div className="field-label-row">
                 <label>
-                  {selectedComp.type === 'TEXT_LABEL' ? 'テキスト / 数式' : '定数・値 (Value)'}
+                  {selectedComp.type === 'TEXT_LABEL'
+                    ? 'テキスト / 数式'
+                    : selectedComp.type === 'FRAME_BOX'
+                      ? '見出しラベル (任意)'
+                      : '定数・値 (Value)'}
                 </label>
                 {selectedComp.type !== 'TEXT_LABEL' && (
                   <label className="inline-check">
@@ -1338,6 +1345,105 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             )}
 
+            {selectedComp.type === 'FRAME_BOX' && (
+              <div className="field-stack">
+                <div className="sim-two-col">
+                  <div className="field-stack">
+                    <label>幅 (px)</label>
+                    <NumericDraftInput
+                      value={selectedComp.props.frameWidth ?? 240}
+                      min={60}
+                      max={2000}
+                      ariaLabel="枠線の幅"
+                      onCommit={(v) =>
+                        onUpdateComponent(
+                          selectedComp.id,
+                          {},
+                          { frameWidth: Math.round(v / 10) * 10 },
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="field-stack">
+                    <label>高さ (px)</label>
+                    <NumericDraftInput
+                      value={selectedComp.props.frameHeight ?? 160}
+                      min={40}
+                      max={1600}
+                      ariaLabel="枠線の高さ"
+                      onCommit={(v) =>
+                        onUpdateComponent(
+                          selectedComp.id,
+                          {},
+                          { frameHeight: Math.round(v / 10) * 10 },
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+                <label>枠線の種類</label>
+                <select
+                  className="select-input"
+                  value={selectedComp.props.frameLineStyle ?? 'dashed'}
+                  onChange={(e) =>
+                    onUpdateComponent(
+                      selectedComp.id,
+                      {},
+                      { frameLineStyle: e.target.value as WireLineStyle },
+                    )
+                  }
+                >
+                  <option value="solid">実線 (Solid)</option>
+                  <option value="dashed">破線 (Dashed)</option>
+                  <option value="dotted">点線 (Dotted)</option>
+                </select>
+                <label>角丸 ({selectedComp.props.frameRadius ?? 6}px)</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={2}
+                  value={selectedComp.props.frameRadius ?? 6}
+                  onChange={(e) =>
+                    onUpdateComponent(selectedComp.id, {}, { frameRadius: Number(e.target.value) })
+                  }
+                />
+                <label>見出し位置</label>
+                <select
+                  className="select-input"
+                  value={selectedComp.props.frameTitlePosition ?? 'top-left'}
+                  onChange={(e) =>
+                    onUpdateComponent(
+                      selectedComp.id,
+                      {},
+                      {
+                        frameTitlePosition: e.target.value as
+                          | 'top-left'
+                          | 'top-center'
+                          | 'bottom-left'
+                          | 'hidden',
+                      },
+                    )
+                  }
+                >
+                  <option value="top-left">左上</option>
+                  <option value="top-center">上中央</option>
+                  <option value="bottom-left">左下</option>
+                  <option value="hidden">非表示</option>
+                </select>
+                <label>見出しフォントサイズ ({selectedComp.props.fontSize ?? 12}px)</label>
+                <input
+                  type="range"
+                  min={10}
+                  max={24}
+                  value={selectedComp.props.fontSize ?? 12}
+                  onChange={(e) =>
+                    onUpdateComponent(selectedComp.id, {}, { fontSize: Number(e.target.value) })
+                  }
+                />
+              </div>
+            )}
+
             {/* Per-component Standard Override */}
             <div className="field-stack">
               <label>記号規格の上書き (任意)</label>
@@ -1460,12 +1566,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     {isVcc && (
                       <div className="field-stack">
                         <label>電源電圧 (V)</label>
-                        <input
-                          type="number"
-                          className="text-input"
-                          step={0.1}
+                        <NumericDraftInput
                           value={sim.dcValue ?? parsed ?? 5}
-                          onChange={(e) => patchSim({ dcValue: Number(e.target.value) })}
+                          allowEngineering
+                          ariaLabel="電源電圧 (V)"
+                          onCommit={(v) => patchSim({ dcValue: v })}
                         />
                       </div>
                     )}
@@ -1490,12 +1595,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {activeWf === 'dc' && (
                           <div className="field-stack">
                             <label>直流値 ({unit})</label>
-                            <input
-                              type="number"
-                              className="text-input"
-                              step={0.1}
+                            <NumericDraftInput
                               value={sim.dcValue ?? parsed ?? (unit === 'A' ? 0.001 : 5)}
-                              onChange={(e) => patchSim({ dcValue: Number(e.target.value) })}
+                              allowEngineering
+                              ariaLabel={`直流値 (${unit})`}
+                              onCommit={(v) => patchSim({ dcValue: v })}
                             />
                           </div>
                         )}
@@ -1504,27 +1608,26 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           <div className="sim-two-col">
                             <div className="field-stack">
                               <label>振幅 ({unit})</label>
-                              <input
-                                type="number"
-                                className="text-input"
-                                step={0.1}
+                              <NumericDraftInput
                                 value={sim.amplitude ?? 1}
-                                onChange={(e) => patchSim({ amplitude: Number(e.target.value) })}
+                                min={0}
+                                allowEngineering
+                                placeholder="例: 1, 500m"
+                                ariaLabel={`振幅 (${unit})`}
+                                onCommit={(v) => patchSim({ amplitude: v })}
                               />
                             </div>
                             <div className="field-stack">
                               <label>周波数 (Hz)</label>
-                              <input
-                                type="number"
-                                className="text-input"
-                                min={0.1}
-                                step={100}
+                              <NumericDraftInput
                                 value={sim.frequency ?? 1000}
-                                onChange={(e) =>
-                                  patchSim({
-                                    frequency: Math.max(0.1, Number(e.target.value) || 1),
-                                  })
-                                }
+                                min={1e-3}
+                                max={1e12}
+                                allowEngineering
+                                placeholder="例: 1k, 10M, 1G"
+                                title="数値または接頭辞付き (k, M, G) で入力可能"
+                                ariaLabel="周波数 (Hz)"
+                                onCommit={(v) => patchSim({ frequency: v })}
                               />
                             </div>
                           </div>
@@ -1534,56 +1637,42 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                           <div className="sim-two-col">
                             <div className="field-stack">
                               <label>Low ({unit})</label>
-                              <input
-                                type="number"
-                                className="text-input"
-                                step={0.5}
+                              <NumericDraftInput
                                 value={sim.pulseLow ?? 0}
-                                onChange={(e) => patchSim({ pulseLow: Number(e.target.value) })}
+                                allowEngineering
+                                ariaLabel={`Low (${unit})`}
+                                onCommit={(v) => patchSim({ pulseLow: v })}
                               />
                             </div>
                             <div className="field-stack">
                               <label>High ({unit})</label>
-                              <input
-                                type="number"
-                                className="text-input"
-                                step={0.5}
+                              <NumericDraftInput
                                 value={sim.pulseHigh ?? 5}
-                                onChange={(e) => patchSim({ pulseHigh: Number(e.target.value) })}
+                                allowEngineering
+                                ariaLabel={`High (${unit})`}
+                                onCommit={(v) => patchSim({ pulseHigh: v })}
                               />
                             </div>
                             <div className="field-stack">
                               <label>周波数 (Hz)</label>
-                              <input
-                                type="number"
-                                className="text-input"
-                                min={0.1}
-                                step={50}
+                              <NumericDraftInput
                                 value={sim.frequency ?? 1000}
-                                onChange={(e) =>
-                                  patchSim({
-                                    frequency: Math.max(0.1, Number(e.target.value) || 1),
-                                  })
-                                }
+                                min={1e-3}
+                                max={1e12}
+                                allowEngineering
+                                placeholder="例: 1k, 10M, 1G"
+                                ariaLabel="パルス周波数 (Hz)"
+                                onCommit={(v) => patchSim({ frequency: v })}
                               />
                             </div>
                             <div className="field-stack">
                               <label>Duty (0–1)</label>
-                              <input
-                                type="number"
-                                className="text-input"
+                              <NumericDraftInput
+                                value={sim.dutyCycle ?? 0.5}
                                 min={0.05}
                                 max={0.95}
-                                step={0.05}
-                                value={sim.dutyCycle ?? 0.5}
-                                onChange={(e) =>
-                                  patchSim({
-                                    dutyCycle: Math.max(
-                                      0.05,
-                                      Math.min(0.95, Number(e.target.value)),
-                                    ),
-                                  })
-                                }
+                                ariaLabel="デューティ比"
+                                onCommit={(v) => patchSim({ dutyCycle: v })}
                               />
                             </div>
                           </div>
@@ -1591,15 +1680,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                         <div className="field-stack">
                           <label>AC 小信号振幅 ({unit})</label>
-                          <input
-                            type="number"
-                            className="text-input"
-                            min={0}
-                            step={0.1}
+                          <NumericDraftInput
                             value={sim.acMagnitude ?? (t === 'AC_VOLTAGE' || isPort ? 1 : 0)}
-                            onChange={(e) =>
-                              patchSim({ acMagnitude: Math.max(0, Number(e.target.value) || 0) })
-                            }
+                            min={0}
+                            allowEngineering
+                            ariaLabel={`AC 小信号振幅 (${unit})`}
+                            onCommit={(v) => patchSim({ acMagnitude: v })}
                           />
                         </div>
                       </>

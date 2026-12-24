@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   RotateCw,
+  Scissors,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ interface ContextMenuProps {
   onFlipY: () => void;
   onDuplicate: () => void;
   onCopy: () => void;
+  onCut: () => void;
   onPaste: () => void;
   onDelete: (keepWires?: boolean) => void;
   onReplaceComponent: (componentId: string, newType: ComponentType) => void;
@@ -49,6 +51,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onFlipY,
   onDuplicate,
   onCopy,
+  onCut,
   onPaste,
   onDelete,
   onReplaceComponent,
@@ -106,6 +109,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             <FlipVertical2 size={14} /> <span>上下反転</span> <kbd>V</kbd>
           </button>
           <div className="context-sep" />
+          <button className="context-item" onClick={act(onCut)}>
+            <Scissors size={14} /> <span>切り取り</span> <kbd>Ctrl+X</kbd>
+          </button>
+          <button className="context-item" onClick={act(onCopy)}>
+            <Copy size={14} /> <span>コピー</span> <kbd>Ctrl+C</kbd>
+          </button>
           <button className="context-item" onClick={act(onDuplicate)}>
             <Copy size={14} /> <span>複製</span> <kbd>Ctrl+D</kbd>
           </button>

@@ -65,6 +65,58 @@ export function computeComponentLabels(
     ];
   }
 
+  if (comp.type === 'FRAME_BOX') {
+    const titlePos = comp.props.frameTitlePosition ?? 'top-left';
+    if (titlePos === 'hidden' || comp.props.showValue === false) return [];
+    const txt = comp.value || comp.refDes;
+    if (!txt) return [];
+    const rawW = Math.max(60, Math.min(2000, comp.props.frameWidth ?? 240));
+    const rawH = Math.max(40, Math.min(1600, comp.props.frameHeight ?? 160));
+    const rotated = comp.rotation === 90 || comp.rotation === 270;
+    const w = rotated ? rawH : rawW;
+    const h = rotated ? rawW : rawH;
+    const fs = comp.props.fontSize ?? 12;
+    const padX = 10;
+    const padY = fs * 0.7 + 6;
+    if (titlePos === 'top-center') {
+      return [
+        {
+          text: txt,
+          x: comp.x,
+          y: comp.y - h / 2 - padY + 4,
+          align: 'center',
+          fontSize: fs,
+          italic: false,
+          bold: true,
+        },
+      ];
+    }
+    if (titlePos === 'bottom-left') {
+      return [
+        {
+          text: txt,
+          x: comp.x - w / 2 + padX,
+          y: comp.y + h / 2 + padY - 4,
+          align: 'left',
+          fontSize: fs,
+          italic: false,
+          bold: true,
+        },
+      ];
+    }
+    return [
+      {
+        text: txt,
+        x: comp.x - w / 2 + padX,
+        y: comp.y - h / 2 - padY + 4,
+        align: 'left',
+        fontSize: fs,
+        italic: false,
+        bold: true,
+      },
+    ];
+  }
+
   if (
     comp.type === 'CTRL_BLOCK' ||
     comp.type === 'CTRL_INTEGRATOR' ||

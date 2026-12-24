@@ -182,6 +182,11 @@ function emitComponentTypst(comp: ComponentInstance, pt: (p: Point) => string): 
     case 'NET_LABEL':
     case 'TEXT_LABEL':
       return `  content(${pt({ x: comp.x, y: comp.y })}, ${valContent})`;
+    case 'FRAME_BOX': {
+      const w = (comp.props.frameWidth ?? 240) / 2;
+      const h = (comp.props.frameHeight ?? 160) / 2;
+      return `  rect(${pt({ x: comp.x - w, y: comp.y - h })}, ${pt({ x: comp.x + w, y: comp.y + h })}, stroke: (dash: "${comp.props.frameLineStyle ?? 'dashed'}"))`;
+    }
     case 'CURRENT_ARROW':
       return `  content(${pt({ x: comp.x, y: comp.y })}, ${labelContent}) // current arrow`;
     case 'VOLTAGE_ARROW':

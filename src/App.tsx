@@ -403,6 +403,9 @@ export const App: React.FC = () => {
       } else if (mod && key === 'c') {
         e.preventDefault();
         store.copySelection();
+      } else if (mod && key === 'x') {
+        e.preventDefault();
+        store.cutSelection();
       } else if (mod && key === 'v') {
         e.preventDefault();
         store.pasteSelection();
@@ -669,6 +672,7 @@ export const App: React.FC = () => {
                   onAddComponentAt={store.addComponentAt}
                   onReplaceComponent={store.replaceComponent}
                   onMoveComponents={store.moveComponents}
+                  onResizeFrame={store.resizeFrame}
                   onAddWire={store.addWire}
                   onExtendFloatingWire={store.extendFloatingWire}
                   onUpdateWirePoints={store.updateWirePoints}
@@ -780,6 +784,7 @@ export const App: React.FC = () => {
           onFlipY={() => store.flipSelected('y')}
           onDuplicate={store.duplicateSelection}
           onCopy={store.copySelection}
+          onCut={store.cutSelection}
           onPaste={() => store.pasteSelection()}
           onDelete={(keepWires) => store.deleteSelection(undefined, undefined, keepWires)}
           onReplaceComponent={store.replaceComponent}

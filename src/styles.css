@@ -2777,13 +2777,39 @@ body,
 
 .sim-plot-svg {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: 0;
+  left: 0;
   background: #0b1222;
   border: 1px solid var(--border);
   border-radius: 7px;
   display: block;
+}
+
+.sim-axis-label.zero {
+  fill: #e2e8f0;
+  font-weight: 700;
+}
+
+.sim-ac-custom-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sim-num-input.wide {
+  width: 66px;
+}
+
+.sim-unit-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.text-input.input-invalid,
+.sim-num-input.input-invalid {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.08);
 }
 
 .sim-grid-line {

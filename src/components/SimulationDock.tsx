@@ -13,32 +13,16 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import { AC_RANGE_PRESETS, computeVoltageYTicks, STOP_TIME_PRESETS } from '../core/plotUtils';
 import { formatEngineeringValue, SimAnalysisMode, SimDiagnostic } from '../core/solver';
 import { AnalogSimulationController } from '../store/useAnalogSimulation';
+import { NumericDraftInput } from './NumericDraftInput';
 
 interface SimulationDockProps {
   sim: AnalogSimulationController;
   height: number;
   onStartResize: (e: React.MouseEvent) => void;
 }
-
-const STOP_TIME_PRESETS: Array<{ label: string; value: number }> = [
-  { label: '0.5 ms', value: 0.0005 },
-  { label: '2 ms', value: 0.002 },
-  { label: '5 ms', value: 0.005 },
-  { label: '20 ms', value: 0.02 },
-  { label: '100 ms', value: 0.1 },
-  { label: '0.5 s', value: 0.5 },
-  { label: '2 s', value: 2 },
-  { label: '5 s', value: 5 },
-];
-
-const AC_RANGE_PRESETS: Array<{ label: string; startHz: number; stopHz: number }> = [
-  { label: '0.1 Hz – 100 Hz', startHz: 0.1, stopHz: 100 },
-  { label: '1 Hz – 100 kHz', startHz: 1, stopHz: 100_000 },
-  { label: '10 Hz – 1 MHz', startHz: 10, stopHz: 1_000_000 },
-  { label: '100 Hz – 10 MHz', startHz: 100, stopHz: 10_000_000 },
-];
 
 const DiagnosticsStrip: React.FC<{ diagnostics: SimDiagnostic[] }> = ({ diagnostics }) => {
   if (diagnostics.length === 0) return null;
@@ -60,9 +44,10 @@ const DiagnosticsStrip: React.FC<{ diagnostics: SimDiagnostic[] }> = ({ diagnost
   );
 };
 
-/** Measure the plot container's live CSS pixel dimensions so SVG text/markers stay crisp 1:1 on resize */
+/** Measure the plot container's live CSS pixel dimensions synchronously on dock resize so SVG stays crisp 1:1 without wobble */
 function usePlotBoxSize(
   ref: React.RefObject<HTMLDivElement | null>,
+  dockHeight: number,
   fallbackW = 720,
   fallbackH = 170,
 ): { width: number; height: number } {
@@ -83,17 +68,20 @@ function usePlotBoxSize(
     const obs = new ResizeObserver(measure);
     obs.observe(el);
     return () => obs.disconnect();
-  }, [ref]);
+  }, [ref, dockHeight]);
 
   return size;
 }
 
-const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }> = ({
+  sim,
+  dockHeight,
+}) => {
   const { tranResult, probes } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const boxSize = usePlotBoxSize(wrapRef, 720, 170);
+  const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 170);
 
   const series = useMemo(() => {
     if (!tranResult?.ok) return [];
@@ -157,11 +145,7 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
   const xOf = (t: number) => padL + (t / tMax) * plotW;
   const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
 
-  const yTickCount = plotH >= 145 ? 5 : 3;
-  const yTicks = Array.from(
-    { length: yTickCount },
-    (_, i) => yMax - ((yMax - yMin) * i) / (yTickCount - 1),
-  );
+  const yTicks = computeVoltageYTicks(yMin, yMax, plotH);
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * tMax);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -194,22 +178,29 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {/* Horizontal grid & Y labels */}
-        {yTicks.map((val, i) => {
-          const y = yOf(val);
+        {/* Horizontal grid & Y labels (0 V always labeled when in range) */}
+        {yTicks.map((tick, i) => {
+          const y = yOf(tick.value);
           return (
             <g key={i}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} className="sim-grid-line" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" className="sim-axis-label">
-                {formatEngineeringValue(val, 'V')}
+              <line
+                x1={padL}
+                y1={y}
+                x2={W - padR}
+                y2={y}
+                className={tick.isZero ? 'sim-zero-line' : 'sim-grid-line'}
+              />
+              <text
+                x={padL - 6}
+                y={y + 3}
+                textAnchor="end"
+                className={tick.isZero ? 'sim-axis-label zero' : 'sim-axis-label'}
+              >
+                {tick.isZero ? '0 V' : formatEngineeringValue(tick.value, 'V')}
               </text>
             </g>
           );
         })}
-        {/* Zero reference line */}
-        {yMin < 0 && yMax > 0 && (
-          <line x1={padL} y1={yOf(0)} x2={W - padR} y2={yOf(0)} className="sim-zero-line" />
-        )}
         {/* Vertical grid & X labels */}
         {xTicks.map((t, i) => {
           const x = xOf(t);
@@ -264,12 +255,15 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) =
   );
 };
 
-const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }> = ({
+  sim,
+  dockHeight,
+}) => {
   const { acResult, probes } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const boxSize = usePlotBoxSize(wrapRef, 720, 186);
+  const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 186);
 
   const series = useMemo(() => {
     if (!acResult?.ok) return [];
@@ -494,12 +488,15 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
   );
 };
 
-const DcSweepPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => {
+const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }> = ({
+  sim,
+  dockHeight,
+}) => {
   const { sweepResult, probes } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const boxSize = usePlotBoxSize(wrapRef, 720, 170);
+  const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 170);
 
   const series = useMemo(() => {
     if (!sweepResult?.ok) return [];
@@ -565,11 +562,7 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => 
   const xOf = (v: number) => padL + ((v - xMin) / xSpan) * plotW;
   const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
 
-  const yTickCount = plotH >= 145 ? 5 : 3;
-  const yTicks = Array.from(
-    { length: yTickCount },
-    (_, i) => yMax - ((yMax - yMin) * i) / (yTickCount - 1),
-  );
+  const yTicks = computeVoltageYTicks(yMin, yMax, plotH);
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => xMin + f * xSpan);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -614,20 +607,28 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController }> = ({ sim }) => 
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {yTicks.map((val, i) => {
-          const y = yOf(val);
+        {yTicks.map((tick, i) => {
+          const y = yOf(tick.value);
           return (
             <g key={i}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} className="sim-grid-line" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" className="sim-axis-label">
-                {formatEngineeringValue(val, 'V')}
+              <line
+                x1={padL}
+                y1={y}
+                x2={W - padR}
+                y2={y}
+                className={tick.isZero ? 'sim-zero-line' : 'sim-grid-line'}
+              />
+              <text
+                x={padL - 6}
+                y={y + 3}
+                textAnchor="end"
+                className={tick.isZero ? 'sim-axis-label zero' : 'sim-axis-label'}
+              >
+                {tick.isZero ? '0 V' : formatEngineeringValue(tick.value, 'V')}
               </text>
             </g>
           );
         })}
-        {yMin < 0 && yMax > 0 && (
-          <line x1={padL} y1={yOf(0)} x2={W - padR} y2={yOf(0)} className="sim-zero-line" />
-        )}
         {xTicks.map((val, i) => {
           const x = xOf(val);
           return (
@@ -784,30 +785,75 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
               </select>
             </label>
           )}
-          {analysisMode === 'ac' && (
-            <label className="sim-param-ctrl">
-              <span>帯域</span>
-              <select
-                value={`${acStartHz}-${acStopHz}`}
-                onChange={(e) => {
-                  const found = AC_RANGE_PRESETS.find(
-                    (p) => `${p.startHz}-${p.stopHz}` === e.target.value,
-                  );
-                  if (found) {
-                    setAcStartHz(found.startHz);
-                    setAcStopHz(found.stopHz);
-                  }
-                }}
-                aria-label="AC解析の周波数帯域"
-              >
-                {AC_RANGE_PRESETS.map((p) => (
-                  <option key={p.label} value={`${p.startHz}-${p.stopHz}`}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {analysisMode === 'ac' &&
+            (() => {
+              const matchedPreset = AC_RANGE_PRESETS.find(
+                (p) => p.startHz === acStartHz && p.stopHz === acStopHz,
+              );
+              return (
+                <>
+                  <label className="sim-param-ctrl">
+                    <span>帯域</span>
+                    <select
+                      value={
+                        matchedPreset
+                          ? `${matchedPreset.startHz}-${matchedPreset.stopHz}`
+                          : 'custom'
+                      }
+                      onChange={(e) => {
+                        const found = AC_RANGE_PRESETS.find(
+                          (p) => `${p.startHz}-${p.stopHz}` === e.target.value,
+                        );
+                        if (found) {
+                          setAcStartHz(found.startHz);
+                          setAcStopHz(found.stopHz);
+                        }
+                      }}
+                      aria-label="AC解析の周波数帯域"
+                    >
+                      {AC_RANGE_PRESETS.map((p) => (
+                        <option key={p.label} value={`${p.startHz}-${p.stopHz}`}>
+                          {p.label}
+                        </option>
+                      ))}
+                      {!matchedPreset && <option value="custom">カスタム</option>}
+                    </select>
+                  </label>
+                  <span
+                    className="sim-param-ctrl sim-ac-custom-inputs"
+                    title="例: 100, 10k, 100M, 1G, 10G"
+                  >
+                    <NumericDraftInput
+                      className="sim-num-input wide"
+                      value={acStartHz}
+                      min={1e-3}
+                      max={1e12}
+                      allowEngineering
+                      formatValue={(v) => formatEngineeringValue(v, '').replace(/\s+/g, '')}
+                      ariaLabel="AC開始周波数 (Hz)"
+                      placeholder="開始Hz"
+                      onCommit={(v) => {
+                        setAcStartHz(v);
+                        if (acStopHz <= v) setAcStopHz(v * 10);
+                      }}
+                    />
+                    <span>〜</span>
+                    <NumericDraftInput
+                      className="sim-num-input wide"
+                      value={acStopHz}
+                      min={Math.max(1e-2, acStartHz * 1.05)}
+                      max={1e12}
+                      allowEngineering
+                      formatValue={(v) => formatEngineeringValue(v, '').replace(/\s+/g, '')}
+                      ariaLabel="AC終了周波数 (Hz)"
+                      placeholder="終了Hz"
+                      onCommit={(v) => setAcStopHz(v)}
+                    />
+                    <span className="sim-unit-tag">Hz</span>
+                  </span>
+                </>
+              );
+            })()}
           {analysisMode === 'sweep' && (
             <>
               <label className="sim-param-ctrl">
@@ -827,22 +873,20 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
               </label>
               <label className="sim-param-ctrl">
                 <span>範囲</span>
-                <input
-                  type="number"
+                <NumericDraftInput
                   className="sim-num-input"
-                  step={0.5}
                   value={sweepStart}
-                  onChange={(e) => setSweepStart(Number(e.target.value))}
-                  aria-label="スイープ開始値"
+                  allowEngineering
+                  ariaLabel="スイープ開始値"
+                  onCommit={(v) => setSweepStart(v)}
                 />
                 <span>〜</span>
-                <input
-                  type="number"
+                <NumericDraftInput
                   className="sim-num-input"
-                  step={0.5}
                   value={sweepStop}
-                  onChange={(e) => setSweepStop(Number(e.target.value))}
-                  aria-label="スイープ終了値"
+                  allowEngineering
+                  ariaLabel="スイープ終了値"
+                  onCommit={(v) => setSweepStop(v)}
                 />
               </label>
             </>
@@ -1002,9 +1046,9 @@ export const SimulationDock: React.FC<SimulationDockProps> = ({ sim, height, onS
           </div>
         )}
 
-        {analysisMode === 'tran' && <TransientPlot sim={sim} />}
-        {analysisMode === 'ac' && <BodePlot sim={sim} />}
-        {analysisMode === 'sweep' && <DcSweepPlot sim={sim} />}
+        {analysisMode === 'tran' && <TransientPlot sim={sim} dockHeight={height} />}
+        {analysisMode === 'ac' && <BodePlot sim={sim} dockHeight={height} />}
+        {analysisMode === 'sweep' && <DcSweepPlot sim={sim} dockHeight={height} />}
       </div>
     </section>
   );

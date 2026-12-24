@@ -233,6 +233,18 @@ function emitComponentTikz(
       return `  \\node[above] at ${pt({ x: comp.x, y: comp.y })} {${label}};`;
     case 'TEXT_LABEL':
       return `  \\node at ${pt({ x: comp.x, y: comp.y })} {${formatLabelForLatex(comp.value || comp.refDes)}};`;
+    case 'FRAME_BOX': {
+      const w = (comp.props.frameWidth ?? 240) / 2;
+      const h = (comp.props.frameHeight ?? 160) / 2;
+      const style =
+        comp.props.frameLineStyle === 'solid'
+          ? ''
+          : comp.props.frameLineStyle === 'dotted'
+            ? 'dotted'
+            : 'dashed';
+      const opt = style ? `[${style}]` : '';
+      return `  \\draw${opt} ${pt({ x: comp.x - w, y: comp.y - h })} rectangle ${pt({ x: comp.x + w, y: comp.y + h })};`;
+    }
     case 'CURRENT_ARROW': {
       const half = Math.max(12, (comp.props.arrowLength ?? 60) / 2 - 8);
       const a = { x: comp.x - half, y: comp.y };

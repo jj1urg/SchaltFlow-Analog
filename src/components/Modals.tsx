@@ -662,7 +662,7 @@ export const ShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
     ['L', '選択配線のネットラベル編集'],
     ['E', 'SVG / PNG / CircuiTikZ / Typst 出力モーダルを開く'],
     ['F', '回路図全体を画面にフィット'],
-    ['Ctrl+C / Ctrl+V / Ctrl+D', 'コピー / ペースト / 複製'],
+    ['Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+D', '切り取り / コピー / ペースト / 複製'],
     ['Ctrl+Z / Ctrl+Y', '元に戻す / やり直す'],
     ['Delete / Backspace', '選択した素子・配線を削除'],
     ['Space + ドラッグ / 中ドラッグ / 2本指', 'キャンバスをパン移動'],

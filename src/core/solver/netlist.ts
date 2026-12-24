@@ -884,6 +884,7 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
       case 'VOLTAGE_ARROW':
       case 'CURRENT_ARROW':
       case 'TEXT_LABEL':
+      case 'FRAME_BOX':
       case 'CTRL_BRANCH':
         break;
 

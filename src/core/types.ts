@@ -67,6 +67,7 @@ export type ComponentType =
   | 'VOLTAGE_ARROW'
   | 'CURRENT_ARROW'
   | 'TEXT_LABEL'
+  | 'FRAME_BOX'
   // Passive - Resistors
   | 'RESISTOR'
   | 'VARIABLE_RESISTOR'
@@ -313,6 +314,16 @@ export interface ComponentProps {
   spiceSubcktName?: string;
   /** Optional mapping from `.SUBCKT` port index to `icPins[k].id` */
   spicePinMap?: string[];
+  /** Enclosing frame box width (px, grid-aligned, default 240) */
+  frameWidth?: number;
+  /** Enclosing frame box height (px, grid-aligned, default 160) */
+  frameHeight?: number;
+  /** Enclosing frame border line style (default 'dashed') */
+  frameLineStyle?: WireLineStyle;
+  /** Enclosing frame corner radius in px (default 6) */
+  frameRadius?: number;
+  /** Enclosing frame title placement (default 'top-left') */
+  frameTitlePosition?: 'top-left' | 'top-center' | 'bottom-left' | 'hidden';
 }
 
 export interface ComponentInstance {
