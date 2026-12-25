@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  computeLeftFixedZoomWindow,
+  computeTransientStepCount,
+  MAX_TRAN_ZOOM,
+} from '../core/plotUtils';
+import {
   AcResult,
   DcResult,
   DcSweepResult,
@@ -46,6 +51,8 @@ export interface AnalogSimulationController {
   setAnalysisMode: (mode: SimAnalysisMode) => void;
   stopTime: number;
   setStopTime: (sec: number) => void;
+  tranZoom: number;
+  setTranZoom: (zoom: number | ((prev: number) => number)) => void;
   acStartHz: number;
   setAcStartHz: (hz: number) => void;
   acStopHz: number;
@@ -77,8 +84,35 @@ export interface AnalogSimulationController {
 export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSimulationController {
   const [simActive, setSimActive] = useState(false);
   const [analysisMode, setAnalysisMode] = useState<SimAnalysisMode>('dc');
-  const [stopTime, setStopTime] = useState(0.005); // 5ms
+  const [stopTime, setStopTimeRaw] = useState(0.005); // 5ms
+  const [tranZoom, setTranZoomRaw] = useState(1);
+  const [settledTranZoom, setSettledTranZoom] = useState(1);
   const [acStartHz, setAcStartHz] = useState(10);
+
+  const setStopTime = useCallback((sec: number) => {
+    setStopTimeRaw(sec);
+    setTranZoomRaw(1);
+    setSettledTranZoom(1);
+  }, []);
+
+  const setTranZoom = useCallback((updater: number | ((prev: number) => number)) => {
+    setTranZoomRaw((prev) => {
+      const nextRaw = typeof updater === 'function' ? updater(prev) : updater;
+      const clamped = Math.max(1, Math.min(MAX_TRAN_ZOOM, Number.isFinite(nextRaw) ? nextRaw : 1));
+      // When zooming OUT, immediately widen settledTranZoom so the right side never clips
+      setSettledTranZoom((prevSettled) => (clamped < prevSettled ? clamped : prevSettled));
+      return clamped;
+    });
+  }, []);
+
+  // Debounce high-resolution re-solve when zooming IN so pinch gesture stays 60fps
+  useEffect(() => {
+    if (tranZoom <= settledTranZoom) return;
+    const timer = window.setTimeout(() => {
+      setSettledTranZoom(tranZoom);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [tranZoom, settledTranZoom]);
   const [acStopHz, setAcStopHz] = useState(1_000_000);
   const [sweepSourceId, setSweepSourceId] = useState('');
   const [sweepStart, setSweepStart] = useState(0);
@@ -119,8 +153,26 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
 
   const tranResult = useMemo<TransientResult | null>(() => {
     if (!simActive || !activeSheet || analysisMode !== 'tran') return null;
-    return solveTransientAnalysis(activeSheet, { stopTime, steps: 240 });
-  }, [simActive, activeSheet, analysisMode, stopTime]);
+    const hasNonlinear = activeSheet.components.some(
+      (c) =>
+        c.type === 'DIODE' ||
+        c.type === 'ZENER_DIODE' ||
+        c.type === 'LED' ||
+        c.type === 'SCHOTTKY_DIODE' ||
+        c.type === 'PHOTODIODE' ||
+        c.type === 'BJT_NPN' ||
+        c.type === 'BJT_PNP' ||
+        c.type === 'MOSFET_N' ||
+        c.type === 'MOSFET_P' ||
+        c.type === 'OPAMP' ||
+        c.type === 'COMPARATOR' ||
+        c.type === 'CTRL_SATURATION' ||
+        c.type.startsWith('LOGIC_'),
+    );
+    const win = computeLeftFixedZoomWindow(stopTime, settledTranZoom);
+    const steps = computeTransientStepCount(hasNonlinear);
+    return solveTransientAnalysis(activeSheet, { stopTime: win.tEnd, steps });
+  }, [simActive, activeSheet, analysisMode, stopTime, settledTranZoom]);
 
   const acResult = useMemo<AcResult | null>(() => {
     if (!simActive || !activeSheet || analysisMode !== 'ac') return null;
@@ -296,6 +348,8 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     setAnalysisMode,
     stopTime,
     setStopTime,
+    tranZoom,
+    setTranZoom,
     acStartHz,
     setAcStartHz,
     acStopHz,

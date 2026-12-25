@@ -1030,8 +1030,8 @@ export function solveTransientAnalysis(
     };
   }
 
-  const stopTime = Math.max(1e-9, options.stopTime ?? 0.005);
-  const steps = Math.max(10, Math.min(2000, Math.round(options.steps ?? 250)));
+  const stopTime = Math.max(1e-12, options.stopTime ?? 0.005);
+  const steps = Math.max(10, Math.min(10000, Math.round(options.steps ?? 1600)));
   const dt = stopTime / steps;
 
   const N = netlist.nodeCount;

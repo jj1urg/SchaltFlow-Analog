@@ -16,11 +16,15 @@ import { exportSheetToSvg } from '../src/core/exporters/svg';
 import { computeComponentLabels } from '../src/core/labelLayout';
 import {
   AC_RANGE_PRESETS,
+  applyPinchZoomFactor,
+  computeLeftFixedZoomWindow,
+  computeTransientStepCount,
   computeVoltageYTicks,
+  MAX_TRAN_ZOOM,
   parseNumericDraft,
   STOP_TIME_PRESETS,
 } from '../src/core/plotUtils';
-import { extractNetlist, solveAcAnalysis } from '../src/core/solver';
+import { extractNetlist, solveAcAnalysis, solveTransientAnalysis } from '../src/core/solver';
 import { buildPinConnectionStatusMap, buildSymbolPrimitives } from '../src/core/symbols';
 import type { ComponentInstance, SheetDocument } from '../src/core/types';
 
@@ -344,5 +348,68 @@ describe('SchaltFlow Analog — UX & High-Frequency Enhancements', () => {
     expect(pasted.sheet.wires).toHaveLength(1);
     expect(pasted.newCompIds.size).toBe(2);
     expect(pasted.newWireIds.size).toBe(1);
+  });
+
+  it('samples transient waveforms at high resolution (>5x finer than 240 steps) and supports left-fixed pinch zoom', () => {
+    // Step count should be at least 5x finer than legacy 240 steps
+    expect(computeTransientStepCount(false)).toBeGreaterThanOrEqual(1500);
+    expect(computeTransientStepCount(true)).toBeGreaterThanOrEqual(1200);
+
+    // Left-fixed zoom keeps tStart === 0 and shrinks tEnd = stopTime / zoom
+    expect(computeLeftFixedZoomWindow(1e-3, 1)).toEqual({ tStart: 0, tEnd: 1e-3, zoom: 1 });
+    expect(computeLeftFixedZoomWindow(1e-3, 4)).toEqual({ tStart: 0, tEnd: 2.5e-4, zoom: 4 });
+    expect(computeLeftFixedZoomWindow(1e-3, 0.2)).toEqual({ tStart: 0, tEnd: 1e-3, zoom: 1 });
+    expect(computeLeftFixedZoomWindow(1e-3, 9999).zoom).toBe(MAX_TRAN_ZOOM);
+
+    expect(applyPinchZoomFactor(2, 1.5)).toBeCloseTo(3, 5);
+    expect(applyPinchZoomFactor(1, 0.5)).toBe(1);
+    expect(applyPinchZoomFactor(MAX_TRAN_ZOOM, 2)).toBe(MAX_TRAN_ZOOM);
+
+    // Solver supports >2000 steps (e.g. 2500 steps) cleanly without clamping to 2000
+    const sheet: SheetDocument = {
+      id: 'tran_hi',
+      name: 'HighRes Tran',
+      components: [
+        makeComp('V1', 'AC_VOLTAGE', 100, 200, {
+          value: '1V',
+          props: { sim: { waveform: 'sine', amplitude: 1, frequency: 1e6 } },
+        }),
+        makeComp('R1', 'RESISTOR', 200, 160, { value: '1k' }),
+        makeComp('G1', 'GND', 100, 260),
+        makeComp('G2', 'GND', 260, 260),
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { componentId: 'V1', pinId: 'p' },
+          to: { componentId: 'R1', pinId: '1' },
+          points: [
+            { x: 100, y: 160 },
+            { x: 160, y: 160 },
+          ],
+        },
+        {
+          id: 'w2',
+          from: { componentId: 'R1', pinId: '2' },
+          to: { componentId: 'G2', pinId: 'gnd' },
+          points: [
+            { x: 240, y: 160 },
+            { x: 260, y: 260 },
+          ],
+        },
+        {
+          id: 'w3',
+          from: { componentId: 'V1', pinId: 'n' },
+          to: { componentId: 'G1', pinId: 'gnd' },
+          points: [
+            { x: 100, y: 240 },
+            { x: 100, y: 260 },
+          ],
+        },
+      ],
+    };
+    const tran = solveTransientAnalysis(sheet, { stopTime: 1e-5, steps: 2500 });
+    expect(tran.ok).toBe(true);
+    expect(tran.times.length).toBe(2501);
   });
 });

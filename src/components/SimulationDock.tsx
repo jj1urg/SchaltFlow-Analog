@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -12,8 +12,17 @@ import {
   Table2,
   TrendingUp,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { AC_RANGE_PRESETS, computeVoltageYTicks, STOP_TIME_PRESETS } from '../core/plotUtils';
+import {
+  AC_RANGE_PRESETS,
+  applyPinchZoomFactor,
+  computeLeftFixedZoomWindow,
+  computeVoltageYTicks,
+  MAX_TRAN_ZOOM,
+  STOP_TIME_PRESETS,
+} from '../core/plotUtils';
 import { formatEngineeringValue, SimAnalysisMode, SimDiagnostic } from '../core/solver';
 import { AnalogSimulationController } from '../store/useAnalogSimulation';
 import { NumericDraftInput } from './NumericDraftInput';
@@ -77,11 +86,65 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
   sim,
   dockHeight,
 }) => {
-  const { tranResult, probes } = sim;
+  const { tranResult, probes, stopTime, tranZoom, setTranZoom } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 170);
+
+  // Left-fixed pinch/wheel zoom on the transient waveform (keeps t = 0 pinned at left edge)
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(delta) < 0.01) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const sensitivity = e.ctrlKey || e.metaKey ? 0.012 : 0.0028;
+      const factor = Math.exp(-delta * sensitivity);
+      setTranZoom((prev) => applyPinchZoomFactor(prev, factor));
+    };
+
+    let pinchStartDist: number | null = null;
+    const touchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist !== null) {
+        e.preventDefault();
+        const curDist = touchDist(e.touches[0], e.touches[1]);
+        if (pinchStartDist > 4 && curDist > 4) {
+          const factor = curDist / pinchStartDist;
+          pinchStartDist = curDist;
+          setTranZoom((prev) => applyPinchZoomFactor(prev, factor));
+        }
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinchStartDist = null;
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [setTranZoom]);
 
   const series = useMemo(() => {
     if (!tranResult?.ok) return [];
@@ -118,10 +181,28 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
   const plotW = Math.max(40, W - padL - padR);
   const plotH = Math.max(40, H - padT - padB);
 
+  const times = tranResult.times;
+  const zoomWin = computeLeftFixedZoomWindow(stopTime, tranZoom);
+  const tMax = zoomWin.tEnd;
+
+  // Find slice upper bound covering [0, tMax] (include 1 sample past tMax for clean right-edge clipping)
+  let endSampleIdx = times.length - 1;
+  if (times.length > 2 && times[times.length - 1] > tMax) {
+    let lo = 0;
+    let hi = times.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < tMax) lo = mid + 1;
+      else hi = mid;
+    }
+    endSampleIdx = Math.min(times.length - 1, lo);
+  }
+
   let yMin = Infinity;
   let yMax = -Infinity;
   for (const s of series) {
-    for (const v of s.values) {
+    for (let i = 0; i <= endSampleIdx; i++) {
+      const v = s.values[i];
       if (v < yMin) yMin = v;
       if (v > yMax) yMax = v;
     }
@@ -140,8 +221,6 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
     yMax += margin;
   }
 
-  const times = tranResult.times;
-  const tMax = times[times.length - 1] || 1;
   const xOf = (t: number) => padL + (t / tMax) * plotW;
   const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
 
@@ -153,22 +232,69 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
     if (!rect || rect.width <= 0) return;
     const svgX = ((e.clientX - rect.left) / rect.width) * W;
     const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
-    const idx = Math.round(frac * (times.length - 1));
-    setHoverIdx(idx);
+    const targetT = frac * tMax;
+    let lo = 0;
+    let hi = endSampleIdx;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < targetT) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(times[lo - 1] - targetT) < Math.abs(times[lo] - targetT)) {
+      lo -= 1;
+    }
+    setHoverIdx(lo);
   };
 
+  const safeHoverIdx = hoverIdx !== null && hoverIdx <= endSampleIdx ? hoverIdx : null;
+
   return (
-    <div ref={wrapRef} className="sim-plot-wrap">
-      {hoverIdx !== null && (
+    <div
+      ref={wrapRef}
+      className="sim-plot-wrap"
+      title="ピンチ／ホイールで時間軸を拡大縮小（左端 0 s 固定）"
+    >
+      {safeHoverIdx !== null && (
         <div className="sim-cursor-readout">
-          <span className="cursor-x">t = {formatEngineeringValue(times[hoverIdx], 's')}</span>
+          <span className="cursor-x">t = {formatEngineeringValue(times[safeHoverIdx], 's')}</span>
           {series.map((s) => (
             <span key={s.probe.id} style={{ color: s.probe.color }}>
-              {s.probe.label}: {formatEngineeringValue(s.values[hoverIdx], 'V')}
+              {s.probe.label}: {formatEngineeringValue(s.values[safeHoverIdx], 'V')}
             </span>
           ))}
         </div>
       )}
+      <div className="sim-plot-zoom-bar">
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setTranZoom((z) => applyPinchZoomFactor(z, 0.5))}
+          disabled={tranZoom <= 1.001}
+          title="縮小（時間軸を広げる）"
+          aria-label="過渡応答グラフを縮小"
+        >
+          <ZoomOut size={12} />
+        </button>
+        <button
+          type="button"
+          className={`sim-zoom-reset ${tranZoom > 1.01 ? 'zoomed' : ''}`}
+          onClick={() => setTranZoom(1)}
+          title="クリックで 1× にリセット"
+          aria-label="ズームをリセット"
+        >
+          {tranZoom >= 10 ? `${Math.round(tranZoom)}×` : `${tranZoom.toFixed(1)}×`}
+        </button>
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setTranZoom((z) => applyPinchZoomFactor(z, 2))}
+          disabled={tranZoom >= MAX_TRAN_ZOOM - 0.01}
+          title="拡大（左端 0 s 固定）"
+          aria-label="過渡応答グラフを拡大"
+        >
+          <ZoomIn size={12} />
+        </button>
+      </div>
       <svg
         ref={svgRef}
         className="sim-plot-svg"
@@ -178,6 +304,11 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
+        <defs>
+          <clipPath id="tran-plot-clip">
+            <rect x={padL} y={padT} width={plotW} height={plotH} />
+          </clipPath>
+        </defs>
         {/* Horizontal grid & Y labels (0 V always labeled when in range) */}
         {yTicks.map((tick, i) => {
           const y = yOf(tick.value);
@@ -213,35 +344,40 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
             </g>
           );
         })}
-        {/* Waveforms */}
-        {series.map((s) => {
-          const pts = s.values.map((v, i) => `${xOf(times[i]).toFixed(1)},${yOf(v).toFixed(1)}`);
-          return (
-            <polyline
-              key={s.probe.id}
-              points={pts.join(' ')}
-              fill="none"
-              stroke={s.probe.color}
-              strokeWidth="2"
-              vectorEffect="non-scaling-stroke"
-            />
-          );
-        })}
+        {/* Waveforms clipped cleanly to plot box */}
+        <g clipPath="url(#tran-plot-clip)">
+          {series.map((s) => {
+            const pts: string[] = [];
+            for (let i = 0; i <= endSampleIdx; i++) {
+              pts.push(`${xOf(times[i]).toFixed(1)},${yOf(s.values[i]).toFixed(1)}`);
+            }
+            return (
+              <polyline
+                key={s.probe.id}
+                points={pts.join(' ')}
+                fill="none"
+                stroke={s.probe.color}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        </g>
         {/* Hover crosshair */}
-        {hoverIdx !== null && (
+        {safeHoverIdx !== null && (
           <g>
             <line
-              x1={xOf(times[hoverIdx])}
+              x1={xOf(times[safeHoverIdx])}
               y1={padT}
-              x2={xOf(times[hoverIdx])}
+              x2={xOf(times[safeHoverIdx])}
               y2={H - padB}
               className="sim-cursor-line"
             />
             {series.map((s) => (
               <circle
                 key={s.probe.id}
-                cx={xOf(times[hoverIdx])}
-                cy={yOf(s.values[hoverIdx])}
+                cx={xOf(times[safeHoverIdx])}
+                cy={yOf(s.values[safeHoverIdx])}
                 r="3.5"
                 fill={s.probe.color}
                 stroke="#0f172a"

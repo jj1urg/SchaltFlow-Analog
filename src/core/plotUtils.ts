@@ -98,6 +98,51 @@ export interface NumericDraftOptions {
   max?: number;
 }
 
+export const MAX_TRAN_ZOOM = 200;
+
+/**
+ * Choose high-resolution transient step count (~5x-7.5x finer than legacy 240 steps)
+ * while keeping nonlinear Newton-Raphson circuits fast and interactive.
+ */
+export function computeTransientStepCount(hasNonlinear: boolean): number {
+  return hasNonlinear ? 1200 : 1800;
+}
+
+export interface LeftFixedZoomWindow {
+  tStart: number;
+  tEnd: number;
+  zoom: number;
+}
+
+/**
+ * Compute left-fixed `[0, stopTime / zoom]` time window for transient waveform zooming.
+ */
+export function computeLeftFixedZoomWindow(
+  stopTime: number,
+  zoom: number,
+  maxZoom = MAX_TRAN_ZOOM,
+): LeftFixedZoomWindow {
+  const safeStop = Math.max(1e-12, Number.isFinite(stopTime) ? stopTime : 0.005);
+  const safeZoom = Math.max(1, Math.min(maxZoom, Number.isFinite(zoom) ? zoom : 1));
+  return {
+    tStart: 0,
+    tEnd: safeStop / safeZoom,
+    zoom: safeZoom,
+  };
+}
+
+/** Apply a multiplicative pinch/wheel zoom factor clamped to `[minZoom, maxZoom]`. */
+export function applyPinchZoomFactor(
+  currentZoom: number,
+  factor: number,
+  minZoom = 1,
+  maxZoom = MAX_TRAN_ZOOM,
+): number {
+  if (!Number.isFinite(factor) || factor <= 0)
+    return Math.max(minZoom, Math.min(maxZoom, currentZoom));
+  return Math.max(minZoom, Math.min(maxZoom, currentZoom * factor));
+}
+
 /**
  * Parse a user's live text draft for a numeric input without snapping empty or
  * incomplete strings back to `0` or `1`.
