@@ -228,7 +228,7 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
   for (const comp of sheet.components) {
     if (comp.type === 'GND' || comp.type === 'GND_SIGNAL' || comp.type === 'GND_CHASSIS') {
       gndKeys.push(`${comp.id}:gnd`);
-    } else if (comp.type === 'NET_LABEL') {
+    } else if (comp.type === 'NET_LABEL' || comp.type === 'JUNCTION_NODE') {
       const lbl = cleanLabel(comp.refDes || comp.value);
       if (lbl) registerNamedNet(lbl, `${comp.id}:p`);
     } else if (comp.type === 'VCC') {
@@ -302,6 +302,7 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
   for (const comp of sheet.components) {
     if (
       comp.type === 'PORT' ||
+      comp.type === 'JUNCTION_NODE' ||
       comp.type === 'NET_LABEL' ||
       comp.type === 'TEST_POINT' ||
       comp.type === 'VCC'
@@ -879,6 +880,7 @@ export function extractNetlist(sheet: SheetDocument): ExtractedNetlist {
       case 'GND':
       case 'GND_SIGNAL':
       case 'GND_CHASSIS':
+      case 'JUNCTION_NODE':
       case 'NET_LABEL':
       case 'TEST_POINT':
       case 'VOLTAGE_ARROW':

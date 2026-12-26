@@ -141,6 +141,9 @@ function primitiveToSvg(
       return `<rect x="${fmt(prim.x)}" y="${fmt(prim.y)}" width="${fmt(prim.w)}" height="${fmt(prim.h)}"${rxAttr} fill="${resolveFill(prim.fill)}" stroke="${col}" stroke-width="${lw}" stroke-linejoin="miter"${dashAttr} />`;
     }
     case 'circle': {
+      if (prim.noStroke) {
+        return `<circle cx="${fmt(prim.cx)}" cy="${fmt(prim.cy)}" r="${fmt(prim.r)}" fill="${resolveFill(prim.fill)}" stroke="none" />`;
+      }
       return `<circle cx="${fmt(prim.cx)}" cy="${fmt(prim.cy)}" r="${fmt(prim.r)}" fill="${resolveFill(prim.fill)}" stroke="${strokeColor}" stroke-width="${lw}" />`;
     }
     case 'arc': {

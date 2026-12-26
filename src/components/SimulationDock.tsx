@@ -21,7 +21,10 @@ import {
   computeLeftFixedZoomWindow,
   computeVoltageYTicks,
   MAX_TRAN_ZOOM,
+  NormalizedZoomWindow,
+  panNormalizedWindow,
   STOP_TIME_PRESETS,
+  zoomNormalizedWindow,
 } from '../core/plotUtils';
 import { formatEngineeringValue, SimAnalysisMode, SimDiagnostic } from '../core/solver';
 import { AnalogSimulationController } from '../store/useAnalogSimulation';
@@ -391,15 +394,115 @@ const TransientPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: num
   );
 };
 
+/** Shared pinch/wheel zoom & horizontal pan hook for bounded [0, 1] plot viewports (AC Bode & DC Sweep) */
+function useBoundedPlotZoom(
+  wrapRef: React.RefObject<HTMLDivElement | null>,
+  padL: number,
+  padR: number,
+  setZoomWin: (
+    updater: NormalizedZoomWindow | ((prev: NormalizedZoomWindow) => NormalizedZoomWindow),
+  ) => void,
+) {
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+
+    const getAnchorFrac = (clientX: number): number => {
+      const rect = el.getBoundingClientRect();
+      const plotW = Math.max(40, rect.width - padL - padR);
+      return Math.max(0, Math.min(1, (clientX - rect.left - padL) / plotW));
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const isPinch = e.ctrlKey || e.metaKey;
+      const isHorizPan = !isPinch && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15);
+      if (isHorizPan) {
+        const dx = Math.abs(e.deltaX) > 0.01 ? e.deltaX : e.deltaY;
+        if (Math.abs(dx) < 0.01) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = el.getBoundingClientRect();
+        const plotW = Math.max(40, rect.width - padL - padR);
+        setZoomWin((prev) => panNormalizedWindow(prev, (dx / plotW) * (prev.u1 - prev.u0)));
+        return;
+      }
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(delta) < 0.01) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const sensitivity = isPinch ? 0.012 : 0.0028;
+      const factor = Math.exp(-delta * sensitivity);
+      const anchor = getAnchorFrac(e.clientX);
+      setZoomWin((prev) => zoomNormalizedWindow(prev, factor, anchor));
+    };
+
+    let pinchStartDist: number | null = null;
+    let panLastX: number | null = null;
+    const touchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+        panLastX = null;
+      } else if (e.touches.length === 1) {
+        panLastX = e.touches[0].clientX;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist !== null) {
+        e.preventDefault();
+        const curDist = touchDist(e.touches[0], e.touches[1]);
+        if (pinchStartDist > 4 && curDist > 4) {
+          const factor = curDist / pinchStartDist;
+          pinchStartDist = curDist;
+          const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+          const anchor = getAnchorFrac(midX);
+          setZoomWin((prev) => zoomNormalizedWindow(prev, factor, anchor));
+        }
+      } else if (e.touches.length === 1 && panLastX !== null) {
+        const dx = panLastX - e.touches[0].clientX;
+        panLastX = e.touches[0].clientX;
+        const rect = el.getBoundingClientRect();
+        const plotW = Math.max(40, rect.width - padL - padR);
+        setZoomWin((prev) => {
+          if (prev.u1 - prev.u0 >= 0.999) return prev;
+          e.preventDefault();
+          return panNormalizedWindow(prev, (dx / plotW) * (prev.u1 - prev.u0));
+        });
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinchStartDist = null;
+      if (e.touches.length === 0) panLastX = null;
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [wrapRef, padL, padR, setZoomWin]);
+}
+
 const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }> = ({
   sim,
   dockHeight,
 }) => {
-  const { acResult, probes } = sim;
+  const { acResult, probes, acStartHz, acStopHz, acZoomWin, setAcZoomWin } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 186);
+  useBoundedPlotZoom(wrapRef, 60, 16, setAcZoomWin);
 
   const series = useMemo(() => {
     if (!acResult?.ok) return [];
@@ -442,14 +545,20 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
   const phH = innerH * 0.44;
 
   const freqs = acResult.frequencies;
-  const logMin = Math.log10(Math.max(1e-3, freqs[0]));
-  const logMax = Math.log10(Math.max(freqs[0] * 1.1, freqs[freqs.length - 1]));
+  const fullLogMin = Math.log10(Math.max(1e-3, acStartHz));
+  const fullLogMax = Math.log10(Math.max(acStartHz * 1.1, acStopHz));
+  const logMin = fullLogMin + acZoomWin.u0 * (fullLogMax - fullLogMin);
+  const logMax = fullLogMin + acZoomWin.u1 * (fullLogMax - fullLogMin);
+  const acZoom = 1 / Math.max(1 / MAX_TRAN_ZOOM, acZoomWin.u1 - acZoomWin.u0);
+  const viewFMin = Math.pow(10, logMin);
+  const viewFMax = Math.pow(10, logMax);
 
   let dbMin = Infinity;
   let dbMax = -Infinity;
   for (const s of series) {
-    for (const v of s.magDb) {
-      const clamped = Math.max(-100, Math.min(80, v));
+    for (let i = 0; i < freqs.length; i++) {
+      if (freqs[i] < viewFMin * 0.99 || freqs[i] > viewFMax * 1.01) continue;
+      const clamped = Math.max(-100, Math.min(80, s.magDb[i]));
       if (clamped < dbMin) dbMin = clamped;
       if (clamped > dbMax) dbMax = clamped;
     }
@@ -473,9 +582,13 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
   };
   const yPh = (deg: number) => phTop + ((180 - deg) / 360) * phH;
 
-  const decadeTicks: number[] = [];
+  let xTicks: number[] = [];
   for (let exp = Math.ceil(logMin); exp <= Math.floor(logMax); exp++) {
-    decadeTicks.push(Math.pow(10, exp));
+    xTicks.push(Math.pow(10, exp));
+  }
+  // When zoomed into a narrow frequency band (< 3 decade lines), show 5 evenly spaced log ticks
+  if (xTicks.length < 3) {
+    xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.pow(10, logMin + t * (logMax - logMin)));
   }
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -496,19 +609,56 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
     setHoverIdx(best);
   };
 
+  const safeHoverIdx = hoverIdx !== null && hoverIdx < freqs.length ? hoverIdx : null;
+
   return (
-    <div ref={wrapRef} className="sim-plot-wrap">
-      {hoverIdx !== null && (
+    <div
+      ref={wrapRef}
+      className="sim-plot-wrap"
+      title="ピンチ／ホイールで周波数軸を拡大縮小（設定帯域内）"
+    >
+      {safeHoverIdx !== null && (
         <div className="sim-cursor-readout">
-          <span className="cursor-x">f = {formatEngineeringValue(freqs[hoverIdx], 'Hz')}</span>
+          <span className="cursor-x">f = {formatEngineeringValue(freqs[safeHoverIdx], 'Hz')}</span>
           {series.map((s) => (
             <span key={s.probe.id} style={{ color: s.probe.color }}>
-              {s.probe.label}: {s.magDb[hoverIdx].toFixed(2)} dB / {s.phaseDeg[hoverIdx].toFixed(1)}
-              °
+              {s.probe.label}: {s.magDb[safeHoverIdx].toFixed(2)} dB /{' '}
+              {s.phaseDeg[safeHoverIdx].toFixed(1)}°
             </span>
           ))}
         </div>
       )}
+      <div className="sim-plot-zoom-bar">
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setAcZoomWin((w) => zoomNormalizedWindow(w, 0.5, 0.5))}
+          disabled={acZoom <= 1.001}
+          title="縮小（周波数範囲を広げる）"
+          aria-label="ボード線図を縮小"
+        >
+          <ZoomOut size={12} />
+        </button>
+        <button
+          type="button"
+          className={`sim-zoom-reset ${acZoom > 1.01 ? 'zoomed' : ''}`}
+          onClick={() => setAcZoomWin({ u0: 0, u1: 1 })}
+          title="クリックで 1× にリセット"
+          aria-label="ボード線図のズームをリセット"
+        >
+          {acZoom >= 10 ? `${Math.round(acZoom)}×` : `${acZoom.toFixed(1)}×`}
+        </button>
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setAcZoomWin((w) => zoomNormalizedWindow(w, 2, 0.5))}
+          disabled={acZoom >= MAX_TRAN_ZOOM - 0.01}
+          title="拡大（設定帯域内）"
+          aria-label="ボード線図を拡大"
+        >
+          <ZoomIn size={12} />
+        </button>
+      </div>
       <svg
         ref={svgRef}
         className="sim-plot-svg"
@@ -518,11 +668,19 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {/* Decade vertical lines across both panels */}
-        {decadeTicks.map((f) => {
+        <defs>
+          <clipPath id="bode-mag-clip">
+            <rect x={padL} y={padT} width={plotW} height={magH} />
+          </clipPath>
+          <clipPath id="bode-ph-clip">
+            <rect x={padL} y={phTop} width={plotW} height={phH} />
+          </clipPath>
+        </defs>
+        {/* Frequency vertical lines across both panels */}
+        {xTicks.map((f, idx) => {
           const x = xOf(f);
           return (
-            <g key={f}>
+            <g key={`${f}-${idx}`}>
               <line x1={x} y1={padT} x2={x} y2={padT + magH} className="sim-grid-line" />
               <line x1={x} y1={phTop} x2={x} y2={phTop + phH} className="sim-grid-line" />
               <text x={x} y={H - 5} textAnchor="middle" className="sim-axis-label">
@@ -578,6 +736,7 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
                 fill="none"
                 stroke={s.probe.color}
                 strokeWidth="2"
+                clipPath="url(#bode-mag-clip)"
                 vectorEffect="non-scaling-stroke"
               />
               <polyline
@@ -586,32 +745,33 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
                 stroke={s.probe.color}
                 strokeWidth="1.6"
                 strokeDasharray="4 2"
+                clipPath="url(#bode-ph-clip)"
                 vectorEffect="non-scaling-stroke"
               />
             </g>
           );
         })}
 
-        {hoverIdx !== null && (
+        {safeHoverIdx !== null && (
           <g>
             <line
-              x1={xOf(freqs[hoverIdx])}
+              x1={xOf(freqs[safeHoverIdx])}
               y1={padT}
-              x2={xOf(freqs[hoverIdx])}
+              x2={xOf(freqs[safeHoverIdx])}
               y2={phTop + phH}
               className="sim-cursor-line"
             />
             {series.map((s) => (
               <g key={s.probe.id}>
                 <circle
-                  cx={xOf(freqs[hoverIdx])}
-                  cy={yMag(s.magDb[hoverIdx])}
+                  cx={xOf(freqs[safeHoverIdx])}
+                  cy={yMag(s.magDb[safeHoverIdx])}
                   r="3.2"
                   fill={s.probe.color}
                 />
                 <circle
-                  cx={xOf(freqs[hoverIdx])}
-                  cy={yPh(s.phaseDeg[hoverIdx])}
+                  cx={xOf(freqs[safeHoverIdx])}
+                  cy={yPh(s.phaseDeg[safeHoverIdx])}
                   r="2.8"
                   fill={s.probe.color}
                 />
@@ -628,11 +788,12 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
   sim,
   dockHeight,
 }) => {
-  const { sweepResult, probes } = sim;
+  const { sweepResult, probes, sweepStart, sweepStop, sweepZoomWin, setSweepZoomWin } = sim;
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const boxSize = usePlotBoxSize(wrapRef, dockHeight, 720, 170);
+  useBoundedPlotZoom(wrapRef, 62, 16, setSweepZoomWin);
 
   const series = useMemo(() => {
     if (!sweepResult?.ok) return [];
@@ -669,10 +830,21 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
   const plotW = Math.max(40, W - padL - padR);
   const plotH = Math.max(40, H - padT - padB);
 
+  const xs = sweepResult.sweepValues;
+  const fullXMin = Math.min(sweepStart, sweepStop);
+  const fullXMax = Math.max(sweepStart, sweepStop);
+  const fullSpan = Math.max(1e-9, fullXMax - fullXMin);
+  const xMin = fullXMin + sweepZoomWin.u0 * fullSpan;
+  const xMax = fullXMin + sweepZoomWin.u1 * fullSpan;
+  const xSpan = Math.max(1e-9, xMax - xMin);
+  const sweepZoom = 1 / Math.max(1 / MAX_TRAN_ZOOM, sweepZoomWin.u1 - sweepZoomWin.u0);
+
   let yMin = Infinity;
   let yMax = -Infinity;
   for (const s of series) {
-    for (const v of s.values) {
+    for (let i = 0; i < xs.length; i++) {
+      if (xs[i] < xMin - xSpan * 0.02 || xs[i] > xMax + xSpan * 0.02) continue;
+      const v = s.values[i];
       if (v < yMin) yMin = v;
       if (v > yMax) yMax = v;
     }
@@ -691,10 +863,6 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
     yMax += margin;
   }
 
-  const xs = sweepResult.sweepValues;
-  const xMin = Math.min(xs[0], xs[xs.length - 1]);
-  const xMax = Math.max(xs[0], xs[xs.length - 1]);
-  const xSpan = Math.max(1e-9, xMax - xMin);
   const xOf = (v: number) => padL + ((v - xMin) / xSpan) * plotW;
   const yOf = (v: number) => padT + ((yMax - v) / (yMax - yMin)) * plotH;
 
@@ -719,21 +887,58 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
     setHoverIdx(best);
   };
 
+  const safeHoverIdx = hoverIdx !== null && hoverIdx < xs.length ? hoverIdx : null;
+
   return (
-    <div ref={wrapRef} className="sim-plot-wrap">
-      {hoverIdx !== null && (
+    <div
+      ref={wrapRef}
+      className="sim-plot-wrap"
+      title="ピンチ／ホイールでスイープ軸を拡大縮小（設定範囲内）"
+    >
+      {safeHoverIdx !== null && (
         <div className="sim-cursor-readout">
           <span className="cursor-x">
             {sweepResult.sourceLabel} ={' '}
-            {formatEngineeringValue(xs[hoverIdx], sweepResult.sourceUnit)}
+            {formatEngineeringValue(xs[safeHoverIdx], sweepResult.sourceUnit)}
           </span>
           {series.map((s) => (
             <span key={s.probe.id} style={{ color: s.probe.color }}>
-              {s.probe.label}: {formatEngineeringValue(s.values[hoverIdx], 'V')}
+              {s.probe.label}: {formatEngineeringValue(s.values[safeHoverIdx], 'V')}
             </span>
           ))}
         </div>
       )}
+      <div className="sim-plot-zoom-bar">
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setSweepZoomWin((w) => zoomNormalizedWindow(w, 0.5, 0.5))}
+          disabled={sweepZoom <= 1.001}
+          title="縮小（スイープ範囲を広げる）"
+          aria-label="DCスイープを縮小"
+        >
+          <ZoomOut size={12} />
+        </button>
+        <button
+          type="button"
+          className={`sim-zoom-reset ${sweepZoom > 1.01 ? 'zoomed' : ''}`}
+          onClick={() => setSweepZoomWin({ u0: 0, u1: 1 })}
+          title="クリックで 1× にリセット"
+          aria-label="DCスイープのズームをリセット"
+        >
+          {sweepZoom >= 10 ? `${Math.round(sweepZoom)}×` : `${sweepZoom.toFixed(1)}×`}
+        </button>
+        <button
+          type="button"
+          className="sim-zoom-btn"
+          onClick={() => setSweepZoomWin((w) => zoomNormalizedWindow(w, 2, 0.5))}
+          disabled={sweepZoom >= MAX_TRAN_ZOOM - 0.01}
+          title="拡大（設定範囲内）"
+          aria-label="DCスイープを拡大"
+        >
+          <ZoomIn size={12} />
+        </button>
+      </div>
       <svg
         ref={svgRef}
         className="sim-plot-svg"
@@ -743,6 +948,11 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
+        <defs>
+          <clipPath id="sweep-plot-clip">
+            <rect x={padL} y={padT} width={plotW} height={plotH} />
+          </clipPath>
+        </defs>
         {yTicks.map((tick, i) => {
           const y = yOf(tick.value);
           return (
@@ -776,33 +986,35 @@ const DcSweepPlot: React.FC<{ sim: AnalogSimulationController; dockHeight: numbe
             </g>
           );
         })}
-        {series.map((s) => {
-          const pts = s.values.map((v, i) => `${xOf(xs[i]).toFixed(1)},${yOf(v).toFixed(1)}`);
-          return (
-            <polyline
-              key={s.probe.id}
-              points={pts.join(' ')}
-              fill="none"
-              stroke={s.probe.color}
-              strokeWidth="2"
-              vectorEffect="non-scaling-stroke"
-            />
-          );
-        })}
-        {hoverIdx !== null && (
+        <g clipPath="url(#sweep-plot-clip)">
+          {series.map((s) => {
+            const pts = s.values.map((v, i) => `${xOf(xs[i]).toFixed(1)},${yOf(v).toFixed(1)}`);
+            return (
+              <polyline
+                key={s.probe.id}
+                points={pts.join(' ')}
+                fill="none"
+                stroke={s.probe.color}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        </g>
+        {safeHoverIdx !== null && (
           <g>
             <line
-              x1={xOf(xs[hoverIdx])}
+              x1={xOf(xs[safeHoverIdx])}
               y1={padT}
-              x2={xOf(xs[hoverIdx])}
+              x2={xOf(xs[safeHoverIdx])}
               y2={H - padB}
               className="sim-cursor-line"
             />
             {series.map((s) => (
               <circle
                 key={s.probe.id}
-                cx={xOf(xs[hoverIdx])}
-                cy={yOf(s.values[hoverIdx])}
+                cx={xOf(xs[safeHoverIdx])}
+                cy={yOf(s.values[safeHoverIdx])}
                 r="3.5"
                 fill={s.probe.color}
                 stroke="#0f172a"

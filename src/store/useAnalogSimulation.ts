@@ -3,6 +3,7 @@ import {
   computeLeftFixedZoomWindow,
   computeTransientStepCount,
   MAX_TRAN_ZOOM,
+  NormalizedZoomWindow,
 } from '../core/plotUtils';
 import {
   AcResult,
@@ -57,12 +58,20 @@ export interface AnalogSimulationController {
   setAcStartHz: (hz: number) => void;
   acStopHz: number;
   setAcStopHz: (hz: number) => void;
+  acZoomWin: NormalizedZoomWindow;
+  setAcZoomWin: (
+    updater: NormalizedZoomWindow | ((prev: NormalizedZoomWindow) => NormalizedZoomWindow),
+  ) => void;
   sweepSourceId: string;
   setSweepSourceId: (id: string) => void;
   sweepStart: number;
   setSweepStart: (v: number) => void;
   sweepStop: number;
   setSweepStop: (v: number) => void;
+  sweepZoomWin: NormalizedZoomWindow;
+  setSweepZoomWin: (
+    updater: NormalizedZoomWindow | ((prev: NormalizedZoomWindow) => NormalizedZoomWindow),
+  ) => void;
   sweepableSources: Array<{ id: string; label: string; unit: 'V' | 'A' }>;
   showVoltageColors: boolean;
   setShowVoltageColors: (v: boolean) => void;
@@ -87,7 +96,15 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
   const [stopTime, setStopTimeRaw] = useState(0.005); // 5ms
   const [tranZoom, setTranZoomRaw] = useState(1);
   const [settledTranZoom, setSettledTranZoom] = useState(1);
-  const [acStartHz, setAcStartHz] = useState(10);
+  const [acStartHz, setAcStartHzRaw] = useState(10);
+  const [acStopHz, setAcStopHzRaw] = useState(1_000_000);
+  const [acZoomWin, setAcZoomWinRaw] = useState<NormalizedZoomWindow>({ u0: 0, u1: 1 });
+  const [settledAcWin, setSettledAcWin] = useState<NormalizedZoomWindow>({ u0: 0, u1: 1 });
+  const [sweepSourceId, setSweepSourceId] = useState('');
+  const [sweepStart, setSweepStartRaw] = useState(0);
+  const [sweepStop, setSweepStopRaw] = useState(5);
+  const [sweepZoomWin, setSweepZoomWinRaw] = useState<NormalizedZoomWindow>({ u0: 0, u1: 1 });
+  const [settledSweepWin, setSettledSweepWin] = useState<NormalizedZoomWindow>({ u0: 0, u1: 1 });
 
   const setStopTime = useCallback((sec: number) => {
     setStopTimeRaw(sec);
@@ -105,6 +122,56 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     });
   }, []);
 
+  const setAcStartHz = useCallback((hz: number) => {
+    setAcStartHzRaw(hz);
+    setAcZoomWinRaw({ u0: 0, u1: 1 });
+    setSettledAcWin({ u0: 0, u1: 1 });
+  }, []);
+
+  const setAcStopHz = useCallback((hz: number) => {
+    setAcStopHzRaw(hz);
+    setAcZoomWinRaw({ u0: 0, u1: 1 });
+    setSettledAcWin({ u0: 0, u1: 1 });
+  }, []);
+
+  const setAcZoomWin = useCallback(
+    (updater: NormalizedZoomWindow | ((prev: NormalizedZoomWindow) => NormalizedZoomWindow)) => {
+      setAcZoomWinRaw((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        setSettledAcWin((cur) =>
+          next.u0 < cur.u0 - 1e-6 || next.u1 > cur.u1 + 1e-6 ? { u0: 0, u1: 1 } : cur,
+        );
+        return next;
+      });
+    },
+    [],
+  );
+
+  const setSweepStart = useCallback((v: number) => {
+    setSweepStartRaw(v);
+    setSweepZoomWinRaw({ u0: 0, u1: 1 });
+    setSettledSweepWin({ u0: 0, u1: 1 });
+  }, []);
+
+  const setSweepStop = useCallback((v: number) => {
+    setSweepStopRaw(v);
+    setSweepZoomWinRaw({ u0: 0, u1: 1 });
+    setSettledSweepWin({ u0: 0, u1: 1 });
+  }, []);
+
+  const setSweepZoomWin = useCallback(
+    (updater: NormalizedZoomWindow | ((prev: NormalizedZoomWindow) => NormalizedZoomWindow)) => {
+      setSweepZoomWinRaw((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        setSettledSweepWin((cur) =>
+          next.u0 < cur.u0 - 1e-6 || next.u1 > cur.u1 + 1e-6 ? { u0: 0, u1: 1 } : cur,
+        );
+        return next;
+      });
+    },
+    [],
+  );
+
   // Debounce high-resolution re-solve when zooming IN so pinch gesture stays 60fps
   useEffect(() => {
     if (tranZoom <= settledTranZoom) return;
@@ -113,10 +180,28 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     }, 140);
     return () => window.clearTimeout(timer);
   }, [tranZoom, settledTranZoom]);
-  const [acStopHz, setAcStopHz] = useState(1_000_000);
-  const [sweepSourceId, setSweepSourceId] = useState('');
-  const [sweepStart, setSweepStart] = useState(0);
-  const [sweepStop, setSweepStop] = useState(5);
+
+  useEffect(() => {
+    if (
+      Math.abs(acZoomWin.u0 - settledAcWin.u0) < 1e-6 &&
+      Math.abs(acZoomWin.u1 - settledAcWin.u1) < 1e-6
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => setSettledAcWin(acZoomWin), 140);
+    return () => window.clearTimeout(timer);
+  }, [acZoomWin, settledAcWin]);
+
+  useEffect(() => {
+    if (
+      Math.abs(sweepZoomWin.u0 - settledSweepWin.u0) < 1e-6 &&
+      Math.abs(sweepZoomWin.u1 - settledSweepWin.u1) < 1e-6
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => setSettledSweepWin(sweepZoomWin), 140);
+    return () => window.clearTimeout(timer);
+  }, [sweepZoomWin, settledSweepWin]);
   const [showVoltageColors, setShowVoltageColors] = useState(true);
   const [showNodeBadges, setShowNodeBadges] = useState(true);
   const [probeToolActive, setProbeToolActive] = useState(false);
@@ -176,12 +261,18 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
 
   const acResult = useMemo<AcResult | null>(() => {
     if (!simActive || !activeSheet || analysisMode !== 'ac') return null;
+    const logMin = Math.log10(Math.max(1e-3, acStartHz));
+    const logMax = Math.log10(Math.max(acStartHz * 1.1, acStopHz));
+    const effStart = Math.pow(10, logMin + settledAcWin.u0 * (logMax - logMin));
+    const effStop = Math.pow(10, logMin + settledAcWin.u1 * (logMax - logMin));
+    const spanDecades = Math.max(0.05, Math.log10(effStop / effStart));
+    const ppd = Math.min(500, Math.max(120, Math.ceil(240 / spanDecades)));
     return solveAcAnalysis(activeSheet, {
-      startHz: acStartHz,
-      stopHz: acStopHz,
-      pointsPerDecade: 24,
+      startHz: effStart,
+      stopHz: effStop,
+      pointsPerDecade: ppd,
     });
-  }, [simActive, activeSheet, analysisMode, acStartHz, acStopHz]);
+  }, [simActive, activeSheet, analysisMode, acStartHz, acStopHz, settledAcWin]);
 
   const activeNetlist = dcResult?.netlist ?? null;
 
@@ -215,13 +306,23 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
 
   const sweepResult = useMemo<DcSweepResult | null>(() => {
     if (!simActive || !activeSheet || analysisMode !== 'sweep') return null;
+    const effStart = sweepStart + settledSweepWin.u0 * (sweepStop - sweepStart);
+    const effStop = sweepStart + settledSweepWin.u1 * (sweepStop - sweepStart);
     return solveDcSweep(activeSheet, {
       sourceId: effectiveSweepSourceId || undefined,
-      startValue: sweepStart,
-      stopValue: sweepStop,
-      steps: 80,
+      startValue: effStart,
+      stopValue: effStop,
+      steps: 400,
     });
-  }, [simActive, activeSheet, analysisMode, effectiveSweepSourceId, sweepStart, sweepStop]);
+  }, [
+    simActive,
+    activeSheet,
+    analysisMode,
+    effectiveSweepSourceId,
+    sweepStart,
+    sweepStop,
+    settledSweepWin,
+  ]);
 
   // Auto-seed sensible probes when a sheet is simulated for the first time
   useEffect(() => {
@@ -354,12 +455,16 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
     setAcStartHz,
     acStopHz,
     setAcStopHz,
+    acZoomWin,
+    setAcZoomWin,
     sweepSourceId: effectiveSweepSourceId,
     setSweepSourceId,
     sweepStart,
     setSweepStart,
     sweepStop,
     setSweepStop,
+    sweepZoomWin,
+    setSweepZoomWin,
     sweepableSources,
     showVoltageColors,
     setShowVoltageColors,

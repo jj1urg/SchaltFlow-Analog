@@ -143,6 +143,52 @@ export function applyPinchZoomFactor(
   return Math.max(minZoom, Math.min(maxZoom, currentZoom * factor));
 }
 
+export interface NormalizedZoomWindow {
+  u0: number;
+  u1: number;
+}
+
+/**
+ * Zoom a normalized `[u0, u1] ⊆ [0, 1]` viewport by `factor` around `anchorFrac ∈ [0, 1]`
+ * (fraction across the visible plot width), strictly clamped to `[0, 1]`.
+ */
+export function zoomNormalizedWindow(
+  win: NormalizedZoomWindow,
+  factor: number,
+  anchorFrac = 0.5,
+  maxZoom = MAX_TRAN_ZOOM,
+): NormalizedZoomWindow {
+  const curSpan = Math.max(1 / maxZoom, Math.min(1, win.u1 - win.u0));
+  if (!Number.isFinite(factor) || factor <= 0) return win;
+  const nextSpan = Math.max(1 / maxZoom, Math.min(1, curSpan / factor));
+  if (nextSpan >= 0.99999) return { u0: 0, u1: 1 };
+  const clampedAnchor = Math.max(0, Math.min(1, anchorFrac));
+  const anchorU = win.u0 + clampedAnchor * curSpan;
+  let u0 = anchorU - clampedAnchor * nextSpan;
+  let u1 = u0 + nextSpan;
+  if (u0 < 0) {
+    u0 = 0;
+    u1 = nextSpan;
+  } else if (u1 > 1) {
+    u1 = 1;
+    u0 = 1 - nextSpan;
+  }
+  return { u0, u1 };
+}
+
+/** Pan a normalized `[u0, u1] ⊆ [0, 1]` viewport by `deltaU` without changing zoom span. */
+export function panNormalizedWindow(
+  win: NormalizedZoomWindow,
+  deltaU: number,
+): NormalizedZoomWindow {
+  const span = Math.max(1e-6, Math.min(1, win.u1 - win.u0));
+  if (span >= 0.99999 || !Number.isFinite(deltaU)) return { u0: 0, u1: 1 };
+  let u0 = win.u0 + deltaU;
+  if (u0 < 0) u0 = 0;
+  if (u0 + span > 1) u0 = 1 - span;
+  return { u0, u1: u0 + span };
+}
+
 /**
  * Parse a user's live text draft for a numeric input without snapping empty or
  * incomplete strings back to `0` or `1`.

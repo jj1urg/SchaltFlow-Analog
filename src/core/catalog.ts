@@ -233,6 +233,19 @@ export const COMPONENT_CATALOG: Record<ComponentType, CatalogEntry> = {
     defaultValue: '',
     defaultProps: { showRefDes: true, showValue: false, filledPort: false, labelPosition: 'left' },
   },
+  JUNCTION_NODE: {
+    type: 'JUNCTION_NODE',
+    name: '並列接続節点 (Node)',
+    shortName: '•',
+    category: 'annotation',
+    subcategory: 'terminals',
+    description: '複数配線を等電位で並列分岐させる接続節点（同ラベルで遠隔等電位接続も可）',
+    width: 24,
+    height: 24,
+    refPrefix: '',
+    defaultValue: '',
+    defaultProps: { showRefDes: false, showValue: false, labelPosition: 'top' },
+  },
   NET_LABEL: {
     type: 'NET_LABEL',
     name: 'ノードラベル',
@@ -1728,6 +1741,7 @@ export function getComponentPins(comp: ComponentInstance): PinDef[] {
         side,
       }));
     case 'PORT':
+    case 'JUNCTION_NODE':
     case 'NET_LABEL':
     case 'TEST_POINT':
     case 'CTRL_BRANCH':
@@ -1828,6 +1842,7 @@ export function getComponentBounds(comp: ComponentInstance): Rect {
 export function getComponentObstacleBounds(comp: ComponentInstance): Rect | null {
   if (
     comp.type === 'PORT' ||
+    comp.type === 'JUNCTION_NODE' ||
     comp.type === 'NET_LABEL' ||
     comp.type === 'TEST_POINT' ||
     comp.type === 'TEXT_LABEL' ||
@@ -1860,6 +1875,7 @@ export function nextRefDes(type: ComponentType, existing: ComponentInstance[]): 
     type === 'GND_CHASSIS' ||
     type === 'VCC' ||
     type === 'PORT' ||
+    type === 'JUNCTION_NODE' ||
     type === 'NET_LABEL' ||
     type === 'TEXT_LABEL' ||
     type === 'FRAME_BOX' ||

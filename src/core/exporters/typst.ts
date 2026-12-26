@@ -176,6 +176,7 @@ function emitComponentTypst(comp: ComponentInstance, pt: (p: Point) => string): 
     case 'VCC':
       return `  vcc("${comp.id}", ${pt(pinPos('vcc'))}, label: ${labelContent})`;
     case 'PORT':
+    case 'JUNCTION_NODE':
     case 'TEST_POINT':
     case 'CTRL_BRANCH':
       return `  node("${comp.id}", ${pt({ x: comp.x, y: comp.y })}, label: ${labelContent})`;

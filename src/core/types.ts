@@ -62,6 +62,7 @@ export type ComponentSubcategory =
 export type ComponentType =
   // Wiring & Annotations
   | 'PORT'
+  | 'JUNCTION_NODE'
   | 'NET_LABEL'
   | 'TEST_POINT'
   | 'VOLTAGE_ARROW'

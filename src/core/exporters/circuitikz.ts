@@ -229,6 +229,8 @@ function emitComponentTikz(
       const anchor = tikzAnchor(comp.props.labelPosition);
       return `  \\draw ${pt({ x: comp.x, y: comp.y })} node[${style}] {} node[${anchor}] {${label}};`;
     }
+    case 'JUNCTION_NODE':
+      return `  \\fill ${pt({ x: comp.x, y: comp.y })} circle (2.2pt);`;
     case 'NET_LABEL':
       return `  \\node[above] at ${pt({ x: comp.x, y: comp.y })} {${label}};`;
     case 'TEXT_LABEL':

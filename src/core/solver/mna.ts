@@ -628,7 +628,7 @@ export function solveDcSweep(sheet: SheetDocument, options: DcSweepOptions = {})
 
   const startValue = options.startValue ?? 0;
   const stopValue = options.stopValue ?? 5;
-  const steps = Math.max(2, Math.min(400, Math.round(options.steps ?? 50)));
+  const steps = Math.max(2, Math.min(2000, Math.round(options.steps ?? 400)));
 
   const sweepValues: number[] = [];
   const nodeVoltages: Record<number, number[]> = { 0: [] };
@@ -702,7 +702,7 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
 
   const startHz = Math.max(1e-3, options.startHz ?? 10);
   const stopHz = Math.max(startHz * 1.1, options.stopHz ?? 1_000_000);
-  const pointsPerDecade = Math.max(2, Math.min(200, Math.round(options.pointsPerDecade ?? 20)));
+  const pointsPerDecade = Math.max(2, Math.min(500, Math.round(options.pointsPerDecade ?? 120)));
 
   if (!netlist.hasGround) {
     return {

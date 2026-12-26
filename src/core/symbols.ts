@@ -50,6 +50,7 @@ export type SymbolPrimitive =
       cy: number;
       r: number;
       fill?: 'none' | 'stroke' | 'bg';
+      noStroke?: boolean;
       widthScale?: number;
     }
   | {
@@ -1898,8 +1899,9 @@ export function buildSymbolPrimitives(
       break;
     }
 
-    case 'CTRL_BRANCH': {
-      prims.push({ kind: 'circle', cx: 0, cy: 0, r: 3.5, fill: 'stroke' });
+    case 'CTRL_BRANCH':
+    case 'JUNCTION_NODE': {
+      prims.push({ kind: 'circle', cx: 0, cy: 0, r: 3.2, fill: 'stroke', noStroke: true });
       break;
     }
 
@@ -2216,11 +2218,12 @@ function primitiveToWorldRelBox(comp: ComponentInstance, prim: SymbolPrimitive):
     }
     case 'circle': {
       const c = localRelToWorldRel(comp, prim.cx, prim.cy);
+      const cPad = prim.noStroke ? 0 : pad;
       return {
-        minX: c.x - prim.r - pad,
-        maxX: c.x + prim.r + pad,
-        minY: c.y - prim.r - pad,
-        maxY: c.y + prim.r + pad,
+        minX: c.x - prim.r - cPad,
+        maxX: c.x + prim.r + cPad,
+        minY: c.y - prim.r - cPad,
+        maxY: c.y + prim.r + cPad,
       };
     }
     case 'arc': {

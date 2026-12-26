@@ -21,10 +21,17 @@ import {
   computeTransientStepCount,
   computeVoltageYTicks,
   MAX_TRAN_ZOOM,
+  panNormalizedWindow,
   parseNumericDraft,
   STOP_TIME_PRESETS,
+  zoomNormalizedWindow,
 } from '../src/core/plotUtils';
-import { extractNetlist, solveAcAnalysis, solveTransientAnalysis } from '../src/core/solver';
+import {
+  extractNetlist,
+  solveAcAnalysis,
+  solveDcSweep,
+  solveTransientAnalysis,
+} from '../src/core/solver';
 import { buildPinConnectionStatusMap, buildSymbolPrimitives } from '../src/core/symbols';
 import type { ComponentInstance, SheetDocument } from '../src/core/types';
 
@@ -411,5 +418,167 @@ describe('SchaltFlow Analog — UX & High-Frequency Enhancements', () => {
     const tran = solveTransientAnalysis(sheet, { stopTime: 1e-5, steps: 2500 });
     expect(tran.ok).toBe(true);
     expect(tran.times.length).toBe(2501);
+  });
+
+  it('samples AC Bode and DC Sweep at 5x higher default resolution and supports JUNCTION_NODE equipotential branching', () => {
+    expect(COMPONENT_CATALOG.JUNCTION_NODE).toBeDefined();
+    const jNode = makeComp('J1', 'JUNCTION_NODE', 200, 160);
+    expect(getComponentPins(jNode)).toHaveLength(1);
+    expect(getComponentObstacleBounds(jNode)).toBeNull();
+
+    // Parallel branches joined via JUNCTION_NODE: V1 -> R1 -> J1 -> (R2 || R3) -> GND
+    // R1 = 1k, R2 = 2k, R3 = 2k => R2 || R3 = 1k => V(J1) = 0.5 * V1
+    const sheet: SheetDocument = {
+      id: 'j_test',
+      name: 'Junction Parallel',
+      components: [
+        makeComp('V1', 'DC_VOLTAGE', 80, 200, {
+          value: '10V',
+          props: { sim: { waveform: 'dc', dcValue: 10, acMagnitude: 1 } },
+        }),
+        makeComp('R1', 'RESISTOR', 140, 160, { value: '1k' }),
+        jNode,
+        makeComp('R2', 'RESISTOR', 260, 140, { value: '2k' }),
+        makeComp('R3', 'RESISTOR', 260, 200, { value: '2k' }),
+        makeComp('C1', 'CAPACITOR', 260, 260, { value: '100nF' }),
+        makeComp('G1', 'GND', 80, 260),
+        makeComp('G2', 'GND', 320, 260),
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { componentId: 'V1', pinId: 'p' },
+          to: { componentId: 'R1', pinId: '1' },
+          points: [
+            { x: 80, y: 160 },
+            { x: 100, y: 160 },
+          ],
+        },
+        {
+          id: 'w2',
+          from: { componentId: 'R1', pinId: '2' },
+          to: { componentId: 'J1', pinId: 'p' },
+          points: [
+            { x: 180, y: 160 },
+            { x: 200, y: 160 },
+          ],
+        },
+        {
+          id: 'w3',
+          from: { componentId: 'J1', pinId: 'p' },
+          to: { componentId: 'R2', pinId: '1' },
+          points: [
+            { x: 200, y: 160 },
+            { x: 220, y: 140 },
+          ],
+        },
+        {
+          id: 'w4',
+          from: { componentId: 'J1', pinId: 'p' },
+          to: { componentId: 'R3', pinId: '1' },
+          points: [
+            { x: 200, y: 160 },
+            { x: 220, y: 200 },
+          ],
+        },
+        {
+          id: 'w5',
+          from: { componentId: 'J1', pinId: 'p' },
+          to: { componentId: 'C1', pinId: '1' },
+          points: [
+            { x: 200, y: 160 },
+            { x: 220, y: 260 },
+          ],
+        },
+        {
+          id: 'w6',
+          from: { componentId: 'R2', pinId: '2' },
+          to: { componentId: 'G2', pinId: 'gnd' },
+          points: [
+            { x: 300, y: 140 },
+            { x: 320, y: 260 },
+          ],
+        },
+        {
+          id: 'w7',
+          from: { componentId: 'R3', pinId: '2' },
+          to: { componentId: 'G2', pinId: 'gnd' },
+          points: [
+            { x: 300, y: 200 },
+            { x: 320, y: 260 },
+          ],
+        },
+        {
+          id: 'w8',
+          from: { componentId: 'C1', pinId: '2' },
+          to: { componentId: 'G2', pinId: 'gnd' },
+          points: [
+            { x: 300, y: 260 },
+            { x: 320, y: 260 },
+          ],
+        },
+        {
+          id: 'w9',
+          from: { componentId: 'V1', pinId: 'n' },
+          to: { componentId: 'G1', pinId: 'gnd' },
+          points: [
+            { x: 80, y: 240 },
+            { x: 80, y: 260 },
+          ],
+        },
+      ],
+    };
+
+    const net = extractNetlist(sheet);
+    expect(net.diagnostics.filter((d) => d.componentId === 'J1')).toHaveLength(0);
+    // R1:2, R2:1, R3:1, C1:1, and J1:p must all share the exact same electrical node
+    const jNid = net.pinToNode.get('J1:p')!;
+    expect(net.pinToNode.get('R1:2')).toBe(jNid);
+    expect(net.pinToNode.get('R2:1')).toBe(jNid);
+    expect(net.pinToNode.get('R3:1')).toBe(jNid);
+    expect(net.pinToNode.get('C1:1')).toBe(jNid);
+
+    // Default AC Bode resolution >= 100 pts/decade (3 decades -> >= 300 points)
+    const ac = solveAcAnalysis(sheet, { startHz: 100, stopHz: 100_000 });
+    expect(ac.ok).toBe(true);
+    expect(ac.frequencies.length).toBeGreaterThanOrEqual(300);
+
+    // Default DC Sweep resolution >= 300 steps & supports up to 1000+ steps without clamping at 400
+    const sweepDefault = solveDcSweep(sheet, { startValue: 0, stopValue: 10 });
+    expect(sweepDefault.ok).toBe(true);
+    expect(sweepDefault.sweepValues.length).toBeGreaterThanOrEqual(301);
+    expect(sweepDefault.nodeVoltages[jNid].at(-1)).toBeCloseTo(5.0, 2);
+
+    const sweepFine = solveDcSweep(sheet, { startValue: 0, stopValue: 10, steps: 600 });
+    expect(sweepFine.ok).toBe(true);
+    expect(sweepFine.sweepValues.length).toBe(601);
+
+    const svg = exportSheetToSvg(sheet);
+    expect(svg).toContain('data-component="JUNCTION_NODE"');
+
+    // JUNCTION_NODE circle matches wire solder junction dots identically (r = 3.2, fill-only without stroke widening)
+    const jPrims = buildSymbolPrimitives(jNode, 'iec');
+    const jDot = jPrims.find((p) => p.kind === 'circle');
+    expect(jDot && jDot.kind === 'circle' ? jDot.r : 0).toBeCloseTo(3.2, 4);
+    expect(jDot && jDot.kind === 'circle' ? jDot.noStroke : false).toBe(true);
+
+    // Bounded normalized zoom & pan window for AC Bode and DC Sweep stays strictly within [0, 1]
+    const z1 = zoomNormalizedWindow({ u0: 0, u1: 1 }, 4, 0.5);
+    expect(z1.u1 - z1.u0).toBeCloseTo(0.25, 5);
+    expect(z1.u0).toBeCloseTo(0.375, 5);
+    expect(z1.u1).toBeCloseTo(0.625, 5);
+
+    // Clamping at boundaries
+    const zEdge = zoomNormalizedWindow({ u0: 0, u1: 1 }, 4, 0.02);
+    expect(zEdge.u0).toBeGreaterThanOrEqual(0);
+    expect(zEdge.u1).toBeLessThanOrEqual(1);
+    expect(zEdge.u1 - zEdge.u0).toBeCloseTo(0.25, 5);
+
+    const zOut = zoomNormalizedWindow(z1, 0.1, 0.5);
+    expect(zOut).toEqual({ u0: 0, u1: 1 });
+
+    const panned = panNormalizedWindow(z1, 0.9);
+    expect(panned.u1).toBeCloseTo(1, 5);
+    expect(panned.u0).toBeCloseTo(0.75, 5);
   });
 });

@@ -253,7 +253,9 @@ function drawPrimitive(
         ctx.fillStyle = strokeColor;
         ctx.fill();
       }
-      ctx.stroke();
+      if (!prim.noStroke) {
+        ctx.stroke();
+      }
       break;
     }
     case 'arc': {
@@ -309,6 +311,7 @@ export function drawComponent(
     hoveredPinId?: string | null;
     hoveredPinPos?: Point | null;
     baseStrokeWidth?: number;
+    strokeColorOverride?: string;
     connectedPinIds?: ReadonlySet<string>;
     pinStatuses?: ReadonlyMap<string, PinConnectionState>;
   } = {},
@@ -322,6 +325,7 @@ export function drawComponent(
     hoveredPinId = null,
     hoveredPinPos = null,
     baseStrokeWidth = 1.75,
+    strokeColorOverride,
     connectedPinIds,
     pinStatuses,
   } = options;
@@ -330,7 +334,7 @@ export function drawComponent(
     ? palette.replaceHighlight
     : selected
       ? palette.selected
-      : palette.stroke;
+      : (strokeColorOverride ?? palette.stroke);
 
   ctx.save();
   if (ghost) ctx.globalAlpha = 0.65;
@@ -721,12 +725,26 @@ export function renderSchematicCanvas(
     }
   }
 
-  // Draw solder junction dots
+  // Draw solder junction dots (match live voltage/probe color during simulation)
   for (const j of junctions) {
     const isSel = state.selectedWireIds.has(j.wireId);
+    let jColor = palette.wire;
+    if (!isSel && simOverlay) {
+      const nid = simOverlay.wireToNode.get(j.wireId);
+      const probeColor = nid !== undefined ? probeColorByNode.get(nid) : undefined;
+      if (simOverlay.showVoltageColors && j.wireId in simOverlay.wireVoltages) {
+        jColor = mapVoltageToColor(
+          simOverlay.wireVoltages[j.wireId],
+          simOverlay.maxAbsVoltage,
+          settings.canvasTheme,
+        );
+      } else if (probeColor) {
+        jColor = probeColor;
+      }
+    }
     ctx.beginPath();
     ctx.arc(j.x, j.y, 3.2, 0, Math.PI * 2);
-    ctx.fillStyle = isSel ? palette.selected : palette.wire;
+    ctx.fillStyle = isSel ? palette.selected : jColor;
     ctx.fill();
   }
 
@@ -772,11 +790,31 @@ export function renderSchematicCanvas(
       state.hoveredPin && state.hoveredPin.component.id === comp.id
         ? state.hoveredPin.pin.id
         : null;
+    let strokeColorOverride: string | undefined;
+    let showPinDotsForComp = settings.showPinDots;
+    if (comp.type === 'JUNCTION_NODE' && simOverlay) {
+      showPinDotsForComp = false;
+      const firstPinId = getComponentPins(comp)[0]?.id ?? 'p';
+      const nid = simOverlay.pinToNode.get(`${comp.id}:${firstPinId}`);
+      if (nid !== undefined) {
+        const probeColor = probeColorByNode.get(nid);
+        if (simOverlay.showVoltageColors && nid in simOverlay.nodeVoltages) {
+          strokeColorOverride = mapVoltageToColor(
+            simOverlay.nodeVoltages[nid],
+            simOverlay.maxAbsVoltage,
+            settings.canvasTheme,
+          );
+        } else if (probeColor) {
+          strokeColorOverride = probeColor;
+        }
+      }
+    }
     drawComponent(ctx, comp, settings.standard, palette, {
       selected: state.selectedComponentIds.has(comp.id),
       hovered: state.hoveredComponentId === comp.id,
       replaceTarget: state.replaceTargetId === comp.id,
-      showPinDots: settings.showPinDots,
+      showPinDots: showPinDotsForComp,
+      strokeColorOverride,
       hoveredPinId,
       hoveredPinPos: state.hoveredPin?.pos ?? null,
       connectedPinIds: connectedPinsByComp.get(comp.id),
@@ -818,14 +856,12 @@ export function renderSchematicCanvas(
       const bx = pos.x + 8;
       const by = pos.y - bh - 6;
 
-      // Probe anchor dot
+      // Subtle leader tick from badge toward node position (stops short of pin so component pin dot colors are never overwritten)
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, probeColor ? 4.5 : 3, 0, Math.PI * 2);
-      ctx.fillStyle =
-        probeColor ?? mapVoltageToColor(v, simOverlay.maxAbsVoltage, settings.canvasTheme);
-      ctx.fill();
-      ctx.strokeStyle = palette.bg;
-      ctx.lineWidth = 1.4;
+      ctx.moveTo(pos.x + 4, pos.y - 4);
+      ctx.lineTo(bx + 2, by + bh);
+      ctx.strokeStyle = probeColor ?? '#64748b';
+      ctx.lineWidth = 1;
       ctx.stroke();
 
       // Pill badge
