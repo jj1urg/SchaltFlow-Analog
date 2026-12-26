@@ -228,8 +228,10 @@ export interface AcOptions {
   startHz?: number;
   /** Stop frequency in Hz (default: 1_000_000) */
   stopHz?: number;
-  /** Log-spaced points per decade (default: 20) */
+  /** Log-spaced points per decade (default: 120) */
   pointsPerDecade?: number;
+  /** Minimum total log-spaced sample points across [startHz, stopHz] (useful for zoomed windows) */
+  minTotalPoints?: number;
   /** Optional extra exact frequencies (Hz) to include in sweep */
   extraFrequencies?: number[];
 }

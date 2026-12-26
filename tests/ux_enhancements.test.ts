@@ -581,4 +581,96 @@ describe('SchaltFlow Analog — UX & High-Frequency Enhancements', () => {
     expect(panned.u1).toBeCloseTo(1, 5);
     expect(panned.u0).toBeCloseTo(0.75, 5);
   });
+
+  it('re-samples AC Bode analysis densely across any zoomed narrow frequency window (including <10% span)', () => {
+    const vin = makeComp('v1', 'AC_VOLTAGE', 0, 0, {
+      refDes: 'V1',
+      value: '1V',
+      sim: {
+        waveform: 'sine',
+        dcValue: 0,
+        amplitude: 1,
+        frequency: 1000,
+        acMagnitude: 1,
+        acPhaseDeg: 0,
+      },
+    });
+    const r1 = makeComp('r1', 'RESISTOR', 100, -40, { refDes: 'R1', value: '1k' });
+    const c1 = makeComp('c1', 'CAPACITOR', 200, 0, { refDes: 'C1', value: '100n' }, 90);
+    const gnd = makeComp('g1', 'GND', 0, 80, { refDes: 'GND' });
+    const sheet: SheetDocument = {
+      id: 'ac-zoom-sheet',
+      name: 'AC Zoom',
+      components: [vin, r1, c1, gnd],
+      wires: [
+        {
+          id: 'w1',
+          from: { componentId: 'v1', pinId: 'pos' },
+          to: { componentId: 'r1', pinId: '1' },
+          points: [
+            { x: 0, y: -40 },
+            { x: 60, y: -40 },
+          ],
+        },
+        {
+          id: 'w2',
+          from: { componentId: 'r1', pinId: '2' },
+          to: { componentId: 'c1', pinId: '1' },
+          points: [
+            { x: 140, y: -40 },
+            { x: 200, y: -40 },
+          ],
+        },
+        {
+          id: 'w3',
+          from: { componentId: 'c1', pinId: '2' },
+          to: { componentId: 'g1', pinId: 'gnd' },
+          points: [
+            { x: 200, y: 40 },
+            { x: 0, y: 80 },
+          ],
+        },
+        {
+          id: 'w4',
+          from: { componentId: 'v1', pinId: 'neg' },
+          to: { componentId: 'g1', pinId: 'gnd' },
+          points: [
+            { x: 0, y: 40 },
+            { x: 0, y: 80 },
+          ],
+        },
+      ],
+    };
+
+    // Full 10 Hz .. 1 MHz sweep (5 decades)
+    const full = solveAcAnalysis(sheet, { startHz: 10, stopHz: 1_000_000, minTotalPoints: 600 });
+    expect(full.ok).toBe(true);
+    expect(full.frequencies.length).toBeGreaterThanOrEqual(600);
+
+    // 2x zoom (2.5 decades): must maintain >= 600 points (2x finer log spacing than full sweep)
+    const zoom2x = solveAcAnalysis(sheet, {
+      startHz: 100,
+      stopHz: Math.pow(10, 4.5),
+      minTotalPoints: 600,
+    });
+    expect(zoom2x.ok).toBe(true);
+    expect(zoom2x.frequencies.length).toBeGreaterThanOrEqual(600);
+    const fullLogStep = Math.log10(full.frequencies[1] / full.frequencies[0]);
+    const z2LogStep = Math.log10(zoom2x.frequencies[1] / zoom2x.frequencies[0]);
+    expect(z2LogStep).toBeLessThan(fullLogStep * 0.6);
+
+    // Extreme 100x+ zoom into a narrow <6% band around 1591 Hz (1550 Hz .. 1630 Hz):
+    // must NOT clamp stopHz to startHz * 1.1 and must still yield >= 600 finely spaced points
+    const narrow = solveAcAnalysis(sheet, {
+      startHz: 1550,
+      stopHz: 1630,
+      minTotalPoints: 600,
+    });
+    expect(narrow.ok).toBe(true);
+    expect(narrow.frequencies[0]).toBeCloseTo(1550, 2);
+    expect(narrow.frequencies[narrow.frequencies.length - 1]).toBeCloseTo(1630, 2);
+    expect(narrow.frequencies.length).toBeGreaterThanOrEqual(600);
+    const narrowStepHz = narrow.frequencies[1] - narrow.frequencies[0];
+    expect(narrowStepHz).toBeLessThan(0.2);
+  });
 });

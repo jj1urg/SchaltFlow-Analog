@@ -701,8 +701,8 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
   const diagnostics: SimDiagnostic[] = [...netlist.diagnostics];
 
   const startHz = Math.max(1e-3, options.startHz ?? 10);
-  const stopHz = Math.max(startHz * 1.1, options.stopHz ?? 1_000_000);
-  const pointsPerDecade = Math.max(2, Math.min(500, Math.round(options.pointsPerDecade ?? 120)));
+  const stopHz = Math.max(startHz * (1 + 1e-6), options.stopHz ?? 1_000_000);
+  const pointsPerDecade = Math.max(2, Math.round(options.pointsPerDecade ?? 120));
 
   if (!netlist.hasGround) {
     return {
@@ -732,7 +732,12 @@ export function solveAcAnalysis(sheet: SheetDocument, options: AcOptions = {}): 
 
   // Build sorted log-spaced frequency list + extra exact frequencies
   const decades = Math.log10(stopHz / startHz);
-  const totalPts = Math.max(2, Math.round(decades * pointsPerDecade));
+  const minPts =
+    options.minTotalPoints !== undefined ? Math.max(2, Math.round(options.minTotalPoints)) : 2;
+  const totalPts = Math.max(
+    2,
+    Math.min(2000, Math.max(Math.round(decades * pointsPerDecade), minPts)),
+  );
   const freqList: number[] = [];
   for (let i = 0; i <= totalPts; i++) {
     freqList.push(startHz * Math.pow(10, (decades * i) / totalPts));

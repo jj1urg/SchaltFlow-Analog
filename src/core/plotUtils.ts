@@ -189,6 +189,41 @@ export function panNormalizedWindow(
   return { u0, u1: u0 + span };
 }
 
+export interface AcZoomSweepParams {
+  startHz: number;
+  stopHz: number;
+  pointsPerDecade: number;
+  minTotalPoints: number;
+}
+
+/**
+ * Compute re-sampled AC sweep bounds and resolution for a zoomed normalized log-frequency window.
+ * Guarantees at least `minTotalPoints` finely spaced points across the visible zoomed span
+ * regardless of how narrow the zoomed frequency window becomes.
+ */
+export function computeAcZoomSweepParams(
+  acStartHz: number,
+  acStopHz: number,
+  win: NormalizedZoomWindow,
+  basePointsPerDecade = 120,
+  minTotalPoints = 600,
+): AcZoomSweepParams {
+  const safeStart = Math.max(1e-3, acStartHz);
+  const safeStop = Math.max(safeStart * (1 + 1e-6), acStopHz);
+  const logMin = Math.log10(safeStart);
+  const logMax = Math.log10(safeStop);
+  const u0 = Math.max(0, Math.min(1, win.u0));
+  const u1 = Math.max(u0 + 1e-6, Math.min(1, win.u1));
+  const startHz = Math.pow(10, logMin + u0 * (logMax - logMin));
+  const stopHz = Math.pow(10, logMin + u1 * (logMax - logMin));
+  return {
+    startHz,
+    stopHz,
+    pointsPerDecade: basePointsPerDecade,
+    minTotalPoints,
+  };
+}
+
 /**
  * Parse a user's live text draft for a numeric input without snapping empty or
  * incomplete strings back to `0` or `1`.

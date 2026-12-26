@@ -83,9 +83,9 @@ const FORMAT_SCALES: Array<{ threshold: number; factor: number; prefix: string }
 ];
 
 /**
- * Format a numeric quantity with an appropriate SI prefix and 3 significant digits.
+ * Format a numeric quantity with an appropriate SI prefix and `sigDigits` significant digits (default 3).
  */
-export function formatEngineeringValue(value: number, unit: string): string {
+export function formatEngineeringValue(value: number, unit: string, sigDigits = 3): string {
   if (!Number.isFinite(value)) return `— ${unit}`.trim();
   const abs = Math.abs(value);
   if (abs < 1e-18) return unit ? `0 ${unit}` : '0';
@@ -96,14 +96,16 @@ export function formatEngineeringValue(value: number, unit: string): string {
   const scaled = value / scale.factor;
   const absScaled = Math.abs(scaled);
 
-  let digits: string;
+  const sd = Math.max(2, Math.min(6, Math.round(sigDigits)));
+  let decimals: number;
   if (absScaled >= 100) {
-    digits = scaled.toFixed(0);
+    decimals = Math.max(0, sd - 3);
   } else if (absScaled >= 10) {
-    digits = scaled.toFixed(1);
+    decimals = Math.max(0, sd - 2);
   } else {
-    digits = scaled.toFixed(2);
+    decimals = Math.max(0, sd - 1);
   }
+  const digits = scaled.toFixed(decimals);
   const unitStr = `${scale.prefix}${unit}`;
   return unitStr ? `${digits} ${unitStr}` : digits;
 }

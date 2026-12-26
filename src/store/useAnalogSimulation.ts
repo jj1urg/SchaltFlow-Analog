@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  computeAcZoomSweepParams,
   computeLeftFixedZoomWindow,
   computeTransientStepCount,
   MAX_TRAN_ZOOM,
@@ -261,17 +262,8 @@ export function useAnalogSimulation(activeSheet: SheetDocument | null): AnalogSi
 
   const acResult = useMemo<AcResult | null>(() => {
     if (!simActive || !activeSheet || analysisMode !== 'ac') return null;
-    const logMin = Math.log10(Math.max(1e-3, acStartHz));
-    const logMax = Math.log10(Math.max(acStartHz * 1.1, acStopHz));
-    const effStart = Math.pow(10, logMin + settledAcWin.u0 * (logMax - logMin));
-    const effStop = Math.pow(10, logMin + settledAcWin.u1 * (logMax - logMin));
-    const spanDecades = Math.max(0.05, Math.log10(effStop / effStart));
-    const ppd = Math.min(500, Math.max(120, Math.ceil(240 / spanDecades)));
-    return solveAcAnalysis(activeSheet, {
-      startHz: effStart,
-      stopHz: effStop,
-      pointsPerDecade: ppd,
-    });
+    const params = computeAcZoomSweepParams(acStartHz, acStopHz, settledAcWin);
+    return solveAcAnalysis(activeSheet, params);
   }, [simActive, activeSheet, analysisMode, acStartHz, acStopHz, settledAcWin]);
 
   const activeNetlist = dcResult?.netlist ?? null;

@@ -546,9 +546,11 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
 
   const freqs = acResult.frequencies;
   const fullLogMin = Math.log10(Math.max(1e-3, acStartHz));
-  const fullLogMax = Math.log10(Math.max(acStartHz * 1.1, acStopHz));
+  const fullLogMax = Math.log10(Math.max(acStartHz * (1 + 1e-6), acStopHz));
   const logMin = fullLogMin + acZoomWin.u0 * (fullLogMax - fullLogMin);
   const logMax = fullLogMin + acZoomWin.u1 * (fullLogMax - fullLogMin);
+  const logSpan = Math.max(1e-6, logMax - logMin);
+  const freqSigDigits = logSpan < 0.08 ? 5 : logSpan < 0.4 ? 4 : 3;
   const acZoom = 1 / Math.max(1 / MAX_TRAN_ZOOM, acZoomWin.u1 - acZoomWin.u0);
   const viewFMin = Math.pow(10, logMin);
   const viewFMax = Math.pow(10, logMax);
@@ -619,7 +621,9 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
     >
       {safeHoverIdx !== null && (
         <div className="sim-cursor-readout">
-          <span className="cursor-x">f = {formatEngineeringValue(freqs[safeHoverIdx], 'Hz')}</span>
+          <span className="cursor-x">
+            f = {formatEngineeringValue(freqs[safeHoverIdx], 'Hz', freqSigDigits)}
+          </span>
           {series.map((s) => (
             <span key={s.probe.id} style={{ color: s.probe.color }}>
               {s.probe.label}: {s.magDb[safeHoverIdx].toFixed(2)} dB /{' '}
@@ -684,7 +688,7 @@ const BodePlot: React.FC<{ sim: AnalogSimulationController; dockHeight: number }
               <line x1={x} y1={padT} x2={x} y2={padT + magH} className="sim-grid-line" />
               <line x1={x} y1={phTop} x2={x} y2={phTop + phH} className="sim-grid-line" />
               <text x={x} y={H - 5} textAnchor="middle" className="sim-axis-label">
-                {formatEngineeringValue(f, 'Hz')}
+                {formatEngineeringValue(f, 'Hz', freqSigDigits)}
               </text>
             </g>
           );
